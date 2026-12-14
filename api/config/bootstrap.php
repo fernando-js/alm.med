@@ -10,6 +10,7 @@ if (!is_file($configFile)) {
     exit;
 }
 $config = require $configFile;
+$isPortalRequest = $isPortalRequest ?? false;
 if ($isPortalRequest) {
     ini_set('session.use_strict_mode', '1');
 }
@@ -23,7 +24,7 @@ session_set_cookie_params([
     'samesite' => 'Strict',
 ]);
 session_start();
-if ($isPortalRequest || str_starts_with($path, '/admin/')) {
+if ($isPortalRequest || str_starts_with($path ?? '', '/admin/')) {
     header('Cache-Control: no-store, private');
 }
 header('Content-Type: application/json; charset=utf-8');
