@@ -19,6 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import Logo from './components/Logo';
+import { AssessmentFiles, PatientDashboard, PatientGate, PatientMedicationPage } from './components/PatientPortal';
+import { patientRequest } from './services/patientPortal';
 import { regionalPages } from './data/regionalContent';
 import { fallbackArticles, navigationItems, platforms } from './data/siteContent';
 import { usePost } from './hooks/usePost';
@@ -149,8 +151,7 @@ function Header() {
           ))}
           <a href="/blog" onClick={() => setOpen(false)}>Blog</a>
           <a href="/agendar" onClick={() => setOpen(false)}>Agendar</a>
-          <a href="/pre-avaliacao" onClick={() => setOpen(false)}>Enviar dados</a>
-          <a href="/medicamentos" onClick={() => setOpen(false)}>Medicamentos</a>
+          <a href="/paciente" onClick={() => setOpen(false)}>Área do paciente</a>
           <a className="button button--nav" href="/agendar" onClick={() => setOpen(false)}>
             Agendar avaliação <ArrowRight size={16} aria-hidden="true" />
           </a>
@@ -567,8 +568,13 @@ function SchedulingPage() {
   );
 }
 
-function PreAssessmentPage() {
-  const [form, setForm] = useState(emptyPreAssessmentForm);
+function PreAssessmentPage({ session }) {
+  const [form, setForm] = useState(() => ({
+    ...emptyPreAssessmentForm,
+    requestId: crypto.randomUUID(),
+    patientName: session.user.name,
+    email: session.user.email,
+  }));
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('');
 
@@ -591,26 +597,11 @@ function PreAssessmentPage() {
     setMessage('');
 
     try {
-      const response = await fetch('/api/pre-assessment', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(form),
-      });
-      const payload = await response.json();
-
-      if (!response.ok) {
-        throw new Error(payload.error || 'Não foi possível enviar os dados.');
-      }
-
-      setStatus('success');
-      setMessage('Dados enviados. O relatório preliminar foi encaminhado para avaliação médica final.');
-      setForm(emptyPreAssessmentForm);
-      trackEvent('pre_assessment_submit', { status: 'success' });
-      window.location.href = payload.data?.reviewPath || '/apa-aguardando-avaliacao-medico-final';
+      const data = await patientRequest('/pre-assessment', { body: form, csrfToken: session.csrfToken });
+      window.location.assign(data.reviewPath || '/paciente');
     } catch (error) {
       setStatus('error');
       setMessage(error.message);
-      trackEvent('pre_assessment_submit', { status: 'error' });
     }
   }
 
@@ -618,9 +609,8 @@ function PreAssessmentPage() {
     <main className="pre-assessment-page">
       <section className="regional-hero">
         <div className="container">
-          <ArrowLink href="/agendar">Voltar para agendamento</ArrowLink>
-          <span className="regional-hero__eyebrow">Pré-avaliação</span>
-          <h1>Envie os dados iniciais da cirurgia</h1>
+          <ArrowLink href="/paciente">Área do paciente</ArrowLink>
+          <h1>APA Online</h1>
           <p>Essas informações ajudam a organizar o primeiro contato. O envio não substitui consulta médica, avaliação individualizada ou atendimento de urgência.</p>
         </div>
       </section>
@@ -637,7 +627,7 @@ function PreAssessmentPage() {
               <label>CPF<input name="cpf" value={form.cpf} onChange={updateField} required inputMode="numeric" /></label>
               <label>Data de nascimento<input name="birthDate" type="date" value={form.birthDate} onChange={updateField} required /></label>
               <label>WhatsApp<input name="whatsapp" value={form.whatsapp} onChange={updateField} required /></label>
-              <label>E-mail<input name="email" type="email" value={form.email} onChange={updateField} required /></label>
+              <label>E-mail da conta<input name="email" type="email" value={form.email} readOnly /></label>
               <label>Cidade<input name="city" value={form.city} onChange={updateField} /></label>
               <label>Endereço completo<textarea name="address" value={form.address} onChange={updateField} required /></label>
             </fieldset>
@@ -730,6 +720,34 @@ function ApaWaitingPage() {
   );
 }
 
+function StaffMedicationGate() {
+  const [state, setState] = useState('loading');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    patientRequest('/admin/session', { signal: controller.signal })
+      .then((data) => setState(data.user ? 'authorized' : 'unauthorized'))
+      .catch((error) => { if (error.name !== 'AbortError') setState('error'); });
+    return () => controller.abort();
+  }, []);
+
+  if (state === 'authorized') return <MedicationGuidancePage />;
+
+  return (
+    <main className="portal">
+      <div className="container portal-shell">
+        <h1>Conferência de medicamentos</h1>
+        {state === 'loading' ? <p role="status">Verificando acesso da equipe…</p> : (
+          <div className="portal-actions">
+            <a className="button" href="/admin">Entrar no painel da equipe</a>
+            <a className="button button--outline" href="/paciente/medicamentos">Consultar a IA como paciente</a>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
 function MedicationGuidancePage() {
   const [form, setForm] = useState(emptyMedicationGuidanceForm);
   const [status, setStatus] = useState('idle');
@@ -782,7 +800,7 @@ function MedicationGuidancePage() {
     <main className="medication-page">
       <section className="regional-hero medication-hero">
         <div className="container">
-          <ArrowLink href="/agendar">Voltar para agendamento</ArrowLink>
+          <ArrowLink href="/admin">Painel da equipe</ArrowLink>
           <span className="regional-hero__eyebrow">Apoio à equipe</span>
           <h1>Conferência de medicamentos antes da cirurgia</h1>
           <p>Use para retornar uma orientação objetiva: suspender por alguns dias, não suspender ou completar indicação clínica quando a conduta depende da doença de base.</p>
@@ -1085,9 +1103,8 @@ function AdminPage() {
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || 'Falha ao carregar avaliações.');
       setAssessments(payload.data || []);
-      if (!selectedAssessment && payload.data?.[0]) {
-        loadAssessment(payload.data[0].id);
-      }
+      const assessmentId = selectedAssessment?.id || payload.data?.[0]?.id;
+      if (assessmentId) await loadAssessment(assessmentId);
     } catch (error) {
       setAuthMessage(error.message);
     } finally {
@@ -1169,6 +1186,7 @@ function AdminPage() {
             <p>{user.name} • {user.email} • {user.role === 'admin' ? 'admin' : 'secretaria'}</p>
           </div>
           <div className="admin-topbar__actions">
+            <a className="button button--outline" href="/medicamentos"><Pill size={16} aria-hidden="true" /> Medicamentos</a>
             <button className="admin-icon-button" type="button" onClick={loadAssessments} aria-label="Atualizar avaliações">
               <RefreshCw size={18} aria-hidden="true" />
             </button>
@@ -1195,7 +1213,7 @@ function AdminPage() {
                 >
                   <span>{assessment.patient_name}</span>
                   <small>{assessment.procedure_name}</small>
-                  <em>{assessment.report_status}</em>
+                  <em>{assessment.report_status}{Number(assessment.file_count) > 0 ? ` · ${assessment.file_count} arquivo(s)` : ''}</em>
                 </button>
               ))}
             </section>
@@ -1270,6 +1288,10 @@ function AdminPage() {
                   <p><strong>Comorbidades:</strong> {selectedAssessment.known_conditions || 'Não informado'}</p>
                   <p><strong>Alergias:</strong> {selectedAssessment.allergies || 'Não informado'}</p>
                   <p><strong>Exames:</strong> {selectedAssessment.exams || 'Não apresentado'}</p>
+                </div>
+                <div className="admin-clinical">
+                  <h3>Arquivos enviados pelo paciente</h3>
+                  <AssessmentFiles files={selectedAssessment.files || []} basePath={`/api/admin/pre-assessments/${selectedAssessment.id}/files`} />
                 </div>
                 <div className="admin-report">
                   <h3>Minuta para revisão médica final</h3>
@@ -1537,7 +1559,7 @@ function FinalCta() {
   );
 }
 
-function Footer() {
+function Footer({ showCookiePreferences }) {
   return (
     <footer id="contato">
       <div className="container footer__grid">
@@ -1554,7 +1576,7 @@ function Footer() {
           <a href="/blog">Blog</a>
           <a href="/agendar">Agendar</a>
           <a href="/pre-avaliacao">Enviar dados</a>
-          <a href="/medicamentos">Conferir medicamentos</a>
+          <a href="/paciente">Área do paciente</a>
         </div>
         <div>
           <h3>Contato</h3>
@@ -1580,9 +1602,11 @@ function Footer() {
           <a href="/anestesista-vale-do-rio-doce">Vale do Rio Doce</a>
           <a href="/politica-de-privacidade">Política de Privacidade</a>
           <a href="/termos">Termos de Uso</a>
-          <button className="footer-link-button" type="button" onClick={() => window.openCookiePreferences?.()}>
-            Preferências de cookies
-          </button>
+          {showCookiePreferences && (
+            <button className="footer-link-button" type="button" onClick={() => window.openCookiePreferences?.()}>
+              Preferências de cookies
+            </button>
+          )}
         </div>
       </div>
       <div className="container disclaimer">
@@ -1606,6 +1630,21 @@ export default function App() {
   const isMedicationPage = pathname === '/medicamentos';
   const isAdminPage = pathname === '/admin';
   const isPatientAccessPage = pathname === '/paciente/acesso';
+  const isPatientPortal = pathname === '/paciente';
+  const isPatientMedicationPage = pathname === '/paciente/medicamentos';
+  const accountAction = new URLSearchParams(window.location.search).get('acao');
+  const isPrivatePage = isPatientPortal || isPatientMedicationPage || isPatientAccessPage || isPreAssessmentPage || isAdminPage || isMedicationPage;
+
+  useEffect(() => {
+    if (isPatientPortal) document.title = 'Área do paciente | ALM Anestesia';
+    if (isPatientMedicationPage) document.title = 'IA para dúvidas sobre medicamentos | ALM Anestesia';
+    if (!isPrivatePage) return;
+    const robots = document.createElement('meta');
+    robots.name = 'robots';
+    robots.content = 'noindex';
+    document.head.append(robots);
+    return () => robots.remove();
+  }, [isPrivatePage, isPatientPortal, isPatientMedicationPage]);
   const isEmailDomainPage = isEmailDomain || pathname === '/email-alm-anestesia';
 
   return (
@@ -1620,11 +1659,19 @@ export default function App() {
       ) : isSchedulingPage ? (
         <SchedulingPage />
       ) : isPreAssessmentPage ? (
-        <PreAssessmentPage />
+        <PatientGate>{(session) => <PreAssessmentPage session={session} />}</PatientGate>
+      ) : isPatientPortal ? (
+        <PatientGate accountAction={accountAction}>
+          {(session, setSession) => <PatientDashboard session={session} setSession={setSession} />}
+        </PatientGate>
+      ) : isPatientMedicationPage ? (
+        <PatientGate>
+          {(session, setSession) => <PatientMedicationPage session={session} setSession={setSession} />}
+        </PatientGate>
       ) : isApaWaitingPage ? (
         <ApaWaitingPage />
       ) : isMedicationPage ? (
-        <MedicationGuidancePage />
+        <StaffMedicationGate />
       ) : isAdminPage ? (
         <AdminPage />
       ) : isPatientAccessPage ? (
@@ -1644,9 +1691,13 @@ export default function App() {
           <FinalCta />
         </main>
       )}
-      <Footer />
-      <CookieConsent />
-      <FloatingWhatsApp />
+      <Footer showCookiePreferences={!isPrivatePage} />
+      {!isPrivatePage && (
+        <>
+          <CookieConsent />
+          <FloatingWhatsApp />
+        </>
+      )}
     </>
   );
 }

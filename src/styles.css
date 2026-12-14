@@ -29,3 +29,300 @@
 @media(max-width:600px){.admin-shell{width:min(100% - 32px,1320px)}.admin-login__panel{padding:24px}.admin-topbar,.admin-detail__header{display:grid}.admin-fields{grid-template-columns:1fr}.admin-login__tabs{grid-template-columns:1fr}}
 .admin-sidebar{display:grid;gap:24px}.admin-users{background:#fff;border:1px solid #dceaf1}.admin-users__list{display:grid}.admin-user-row{display:grid;gap:4px;padding:14px 18px;border-bottom:1px solid #edf2f6}.admin-user-row strong{font-size:13px;color:var(--ink)}.admin-user-row span{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.admin-user-row em{font-style:normal;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--blue)}.admin-user-form{padding:18px;border-top:1px solid #edf2f6}.admin-form select{width:100%;border:1px solid #cbdbe6;background:#fff;color:var(--ink);font:400 14px/1.45 var(--sans);padding:13px 14px}.admin-detail__actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap}.admin-detail>.form-message{margin:18px 24px 0}.patient-access-page{background:#f6f9fb;min-height:70vh}.patient-access{min-height:calc(100vh - 86px);display:grid;place-items:center;padding:48px 24px}.patient-access__panel{width:min(560px,100%);display:grid;gap:18px;background:#fff;border:1px solid #dceaf1;padding:34px;text-align:left}.patient-access__panel svg{color:var(--teal)}.patient-access__panel h1{font:400 38px/1.08 var(--serif);margin:0;color:var(--ink)}.patient-access__panel h2{font:400 28px/1.15 var(--serif);margin:0;color:var(--ink)}.patient-access__panel p{font-size:14px;line-height:1.7;color:var(--muted);margin:0}.patient-access__panel span{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;color:var(--blue)}
 @media(max-width:600px){.admin-detail__actions{justify-content:flex-start}.admin-detail__actions .button{width:100%}.patient-access__panel{padding:24px}.patient-access__panel h1{font-size:34px}}
+
+.portal {
+  min-height: 70vh;
+  background: #f1f7fb;
+}
+
+.portal-shell {
+  padding-block: clamp(36px, 7vw, 82px);
+}
+
+.portal h1 {
+  margin: 0;
+  color: var(--ink);
+  font: 400 clamp(40px, 5vw, 62px)/1.05 var(--serif);
+  overflow-wrap: anywhere;
+}
+
+.portal h2 {
+  margin: 0;
+  color: var(--ink);
+  font: 400 clamp(27px, 3vw, 36px)/1.13 var(--serif);
+}
+
+.portal p {
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.portal-auth {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, .85fr);
+  gap: clamp(24px, 7vw, 104px);
+  align-items: start;
+}
+
+.portal-auth__intro {
+  padding-block: clamp(10px, 3vw, 34px);
+}
+
+.portal-auth__intro p {
+  max-width: 420px;
+  font-size: 17px;
+}
+
+.portal-benefits {
+  display: grid;
+  gap: 16px;
+  margin: 30px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.portal-benefits li {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.portal-benefits svg {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  color: #087583;
+}
+
+.portal-panel {
+  min-width: 0;
+  padding: clamp(20px, 3vw, 32px);
+  border: 1px solid #d2e1eb;
+  background: #fff;
+}
+
+.portal-auth__panel {
+  display: grid;
+  gap: 18px;
+}
+
+.portal-auth__panel p,
+.portal-form p {
+  margin: 0;
+}
+
+.portal-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid #cbdbe6;
+}
+
+.portal-switch button {
+  padding: 12px 8px;
+  border: 0;
+  background: #fff;
+  color: var(--navy);
+  font: 700 14px var(--sans);
+  cursor: pointer;
+}
+
+.portal-switch button[aria-pressed="true"] {
+  background: var(--navy);
+  color: #fff;
+}
+
+.portal-form label {
+  font-size: 14px;
+}
+
+.portal-form textarea {
+  width: 100%;
+  padding: 12px 14px;
+  resize: vertical;
+  border: 1px solid #cbdbe6;
+  font: 400 15px/1.5 var(--sans);
+  color: var(--ink);
+}
+
+.portal-form .button {
+  justify-self: start;
+}
+
+.portal-auth__links {
+  display: flex;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+}
+
+.portal-auth__links button {
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--navy);
+  font: 700 13px var(--sans);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.portal button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.portal :focus-visible,
+.portal-file-list a:focus-visible {
+  outline: 2px solid #087583;
+  outline-offset: 3px;
+}
+
+.portal-heading,
+.portal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.portal-heading {
+  align-items: start;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+.portal-heading p {
+  margin: 14px 0 0;
+}
+
+.portal-actions {
+  margin-bottom: 26px;
+}
+
+.portal-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.portal-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.portal-assessments,
+.portal-file-list {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.portal-assessments button,
+.portal-file-list a {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  padding: 14px;
+  border: 1px solid #d2e1eb;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+  font: 400 14px/1.4 var(--sans);
+  overflow-wrap: anywhere;
+}
+
+.portal-assessments button {
+  cursor: pointer;
+}
+
+.portal-assessments button[aria-pressed="true"] {
+  border-color: #087583;
+  background: #edf8f9;
+}
+
+.portal-assessments small,
+.portal-file-list small {
+  color: var(--muted);
+}
+
+.portal-assessments span {
+  color: var(--navy);
+}
+
+.portal-file-list a {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.portal-file-list a:hover {
+  background: #edf8f9;
+}
+
+.portal-file-list small {
+  display: block;
+}
+
+.portal-upload {
+  margin-top: 22px;
+}
+
+.portal-medication {
+  padding-top: 12px;
+  border-top: 1px solid #d2e1eb;
+  overflow-wrap: anywhere;
+}
+
+.portal-medication h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.portal-medication ul {
+  padding-left: 22px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.portal .form-message--error {
+  color: #a12d23;
+}
+
+.portal .form-message--success {
+  color: #136953;
+}
+
+.admin-topbar__actions {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 760px) {
+  .portal-auth,
+  .portal-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .portal-auth__intro {
+    padding-top: 0;
+  }
+}
+
+.portal-upload input::file-selector-button {
+  margin-right: 8px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12px;
+}
+
+@media (min-width: 901px) {
+  .nav {
+    gap: clamp(12px, 1.5vw, 30px);
+  }
+}

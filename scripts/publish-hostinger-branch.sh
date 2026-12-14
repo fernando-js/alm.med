@@ -47,6 +47,7 @@ mkdir -p "$WORKTREE_DIR/api/data"
 cp "$ROOT_DIR/api/.htaccess" "$WORKTREE_DIR/api/.htaccess"
 cp "$ROOT_DIR/api/index.php" "$WORKTREE_DIR/api/index.php"
 cp "$ROOT_DIR/api/config/bootstrap.php" "$WORKTREE_DIR/api/config/bootstrap.php"
+cp "$ROOT_DIR/api/config/patient-portal.php" "$ROOT_DIR/api/config/patient-guidance.php" "$WORKTREE_DIR/api/config/"
 cp "$ROOT_DIR/api/config/config.example.php" "$WORKTREE_DIR/api/config/config.example.php"
 cp "$ROOT_DIR/api/data/medication_guidance_rules.php" "$WORKTREE_DIR/api/data/medication_guidance_rules.php"
 
