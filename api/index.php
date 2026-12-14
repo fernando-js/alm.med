@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-const ALM_API_VERSION = 'patient-portal-v1';
+const ALM_API_VERSION = 'patient-portal-v2';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -427,7 +427,7 @@ function requestAiMedicationGuidance(array $caseData, array $unknownLines): arra
         ];
     }
 
-    $model = trim((string)($config['openai']['model'] ?? 'gpt-5')) ?: 'gpt-5';
+    $model = openAiClinicalModel();
     $schema = [
         'type' => 'object',
         'additionalProperties' => false,
@@ -464,6 +464,7 @@ PROMPT;
 
     $requestBody = [
         'model' => $model,
+        'store' => false,
         'input' => [
             ['role' => 'system', 'content' => [['type' => 'input_text', 'text' => $systemPrompt]]],
             ['role' => 'user', 'content' => [['type' => 'input_text', 'text' => json_encode([
@@ -482,6 +483,9 @@ PROMPT;
         ],
         'max_output_tokens' => 1800,
     ];
+    if ($model === 'gpt-6.2-sol') {
+        $requestBody['reasoning'] = ['effort' => 'low'];
+    }
 
     $ch = curl_init('https://api.openai.com/v1/responses');
     curl_setopt_array($ch, [
@@ -1046,7 +1050,7 @@ Dr. Fernando Xavier Ferreira
 Médico Anestesiologista
 CRM-MG 30.746
 PROMPT;
-        $model = trim((string)($config['openai']['model'] ?? 'gpt-5')) ?: 'gpt-5';
+        $model = openAiClinicalModel();
         $requestBody = [
             'model' => $model,
             'store' => false,
@@ -1057,6 +1061,9 @@ PROMPT;
             'text' => ['verbosity' => 'low'],
             'max_output_tokens' => 5000,
         ];
+        if ($model === 'gpt-6.2-sol') {
+            $requestBody['reasoning'] = ['effort' => 'low'];
+        }
 
         $ch = curl_init('https://api.openai.com/v1/responses');
         curl_setopt_array($ch, [

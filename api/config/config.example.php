@@ -19,7 +19,8 @@ return [
     ],
     'openai' => [
         'api_key' => 'COLOQUE_A_CHAVE_OPENAI_DIRETAMENTE_NA_HOSTINGER',
-        'model' => 'gpt-5',
+        'model' => 'gpt-6.2-sol',
+        'patient_medication_model' => 'gpt-6-luna',
     ],
     'whatsapp' => [
         'enabled' => false,

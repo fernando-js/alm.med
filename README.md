@@ -66,4 +66,4 @@ Configuração inicial:
 
 - O backend cria as tabelas do portal no banco MySQL existente durante o primeiro uso. Cadastro, confirmação e recuperação de senha usam a função `mail()` do PHP. O endereço padrão é `contato@alm.med.br`. Para alterá-lo, use `app.patient_mail_from_email` na configuração da Hostinger.
 - Os arquivos ficam no diretório `alm-patient-files`, no mesmo nível de `public_html`. Defina `app.patient_file_directory` se a Hostinger exigir outro caminho absoluto fora da raiz pública. O PHP precisa conseguir gravar no diretório. Configure `upload_max_filesize` para pelo menos `10M` e `post_max_size` para pelo menos `12M`.
-- A consulta do paciente em `/paciente/medicamentos` usa a configuração existente da OpenAI para selecionar perguntas a levar à equipe. A conferência clínica em `/medicamentos` exige login da equipe.
+- A consulta do paciente em `/paciente/medicamentos` usa a chave existente da OpenAI e o modelo configurável em `openai.patient_medication_model` para selecionar perguntas a levar à equipe. A conferência clínica em `/medicamentos` exige login da equipe.

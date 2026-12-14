@@ -50,6 +50,14 @@ function respond(array $data, int $status = 200): never {
     echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
 }
+function openAiClinicalModel(): string {
+    global $config;
+    $model = trim((string)($config['openai']['model'] ?? ''));
+    return match ($model) {
+        '', 'gpt-5', 'gpt-5-2025-08-07' => 'gpt-6.2-sol',
+        default => $model,
+    };
+}
 function extractOpenAiOutputText(array $openAiPayload): string {
     if (isset($openAiPayload['output_text']) && is_string($openAiPayload['output_text'])) {
         return $openAiPayload['output_text'];
