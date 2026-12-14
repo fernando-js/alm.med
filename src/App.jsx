@@ -68,6 +68,24 @@ const emptyMedicationGuidanceForm = {
   professionalConsent: false,
 };
 
+const documentTypeLabels = {
+  laudo_cardiologista: 'Laudo do cardiologista',
+  exames_laboratorio: 'Exames de laboratório',
+  comprovante_pix: 'Comprovante do Pix',
+};
+const emptyDocumentFiles = {
+  cardiologistReport: [],
+  labExams: [],
+  pixReceipt: [],
+};
+
+function formatFileSize(bytes) {
+  const size = Number(bytes || 0);
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+}
+
 function loadAnalytics() {
   if (typeof window === 'undefined' || window.gtag) return;
 
@@ -534,7 +552,7 @@ function SchedulingPage() {
           </article>
           <article>
             <h2>Quero avaliação online</h2>
-            <p>Para pacientes do Vale do Rio Doce, outras cidades de Minas Gerais ou quem precisa organizar a avaliação antes de deslocamentos.</p>
+            <p>Consulta pré-anestésica online por R$ 160, com horários variáveis. Envie laudo do cardiologista, exames de laboratório e comprovante do Pix pela pré-avaliação; depois o médico anestesista envia o link da consulta pelo WhatsApp.</p>
             <ArrowLink
               href="https://anestconsulta.com.br"
               onClick={() => trackEvent('schedule_choice', { choice: 'AnestConsulta' })}
@@ -553,8 +571,8 @@ function SchedulingPage() {
             </ArrowLink>
           </article>
           <article>
-            <h2>Já tenho os dados da cirurgia</h2>
-            <p>Preencha as informações iniciais do paciente e do procedimento para facilitar a orientação pré-anestésica.</p>
+            <h2>Enviar dados e documentos</h2>
+            <p>Preencha a pré-avaliação e anexe laudo do cardiologista, exames de laboratório e comprovante do Pix de R$ 160 para o CNPJ 29.168.494/0001-08, da ALM Anestesia LTDA.</p>
             <ArrowLink
               href="/pre-avaliacao"
               onClick={() => trackEvent('schedule_choice', { choice: 'PreAssessment' })}
@@ -575,6 +593,7 @@ function PreAssessmentPage({ session }) {
     patientName: session.user.name,
     email: session.user.email,
   }));
+  const [documentFiles, setDocumentFiles] = useState(emptyDocumentFiles);
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('');
 
@@ -591,13 +610,48 @@ function PreAssessmentPage({ session }) {
     }));
   }
 
+  function updateDocumentFiles(event) {
+    const { name, files } = event.target;
+    setDocumentFiles((current) => ({ ...current, [name]: Array.from(files || []) }));
+  }
+
   async function submitForm(event) {
     event.preventDefault();
     setStatus('submitting');
     setMessage('');
 
+    const allFiles = [
+      ...documentFiles.cardiologistReport,
+      ...documentFiles.labExams,
+      ...documentFiles.pixReceipt,
+    ];
+    const maxFileBytes = 10 * 1024 * 1024;
+    const maxTotalBytes = 30 * 1024 * 1024;
+    const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+    if (allFiles.length > 12 || allFiles.some((file) => file.size > maxFileBytes || !allowedTypes.includes(file.type))) {
+      setStatus('error');
+      setMessage('Envie no máximo 12 arquivos PDF, JPG, PNG ou WEBP, com até 10 MB cada.');
+      return;
+    }
+    if (allFiles.reduce((total, file) => total + file.size, 0) > maxTotalBytes) {
+      setStatus('error');
+      setMessage('O total dos arquivos pode ter no máximo 30 MB.');
+      return;
+    }
+
     try {
-      const data = await patientRequest('/pre-assessment', { body: form, csrfToken: session.csrfToken });
+      let data;
+      if (allFiles.length > 0) {
+        const formData = new FormData();
+        formData.append('payload', JSON.stringify(form));
+        documentFiles.cardiologistReport.forEach((file) => formData.append('cardiologist_report[]', file));
+        documentFiles.labExams.forEach((file) => formData.append('lab_exams[]', file));
+        documentFiles.pixReceipt.forEach((file) => formData.append('pix_receipt[]', file));
+        data = await patientRequest('/pre-assessment', { body: formData, csrfToken: session.csrfToken });
+      } else {
+        data = await patientRequest('/pre-assessment', { body: form, csrfToken: session.csrfToken });
+      }
+      trackEvent('pre_assessment_submit', { status: 'success' });
       window.location.assign(data.reviewPath || '/paciente');
     } catch (error) {
       setStatus('error');
@@ -611,7 +665,7 @@ function PreAssessmentPage({ session }) {
         <div className="container">
           <ArrowLink href="/paciente">Área do paciente</ArrowLink>
           <h1>APA Online</h1>
-          <p>Essas informações ajudam a organizar o primeiro contato. O envio não substitui consulta médica, avaliação individualizada ou atendimento de urgência.</p>
+          <p>Consulta pré-anestésica online por R$ 160, com horários variáveis. Envie os dados, o laudo do cardiologista, os exames de laboratório e o comprovante do Pix. Depois do recebimento, o médico anestesista entra em contato pelo WhatsApp enviando o link da consulta.</p>
         </div>
       </section>
       <section className="section">
@@ -655,9 +709,31 @@ function PreAssessmentPage({ session }) {
               <label>Já teve problema com anestesia?<textarea name="anesthesiaProblems" value={form.anesthesiaProblems} onChange={updateField} /></label>
               <label>Observações<textarea name="observations" value={form.observations} onChange={updateField} /></label>
             </fieldset>
+            <fieldset>
+              <legend>Documentos e pagamento</legend>
+              <div className="document-instructions">
+                <p><strong>Consulta pré-anestésica online: R$ 160.</strong> Pagamento por Pix para o CNPJ <strong>29.168.494/0001-08</strong>, em nome da <strong>ALM Anestesia LTDA</strong>.</p>
+                <p>Envie o laudo do cardiologista, os exames de laboratório e o comprovante do Pix em PDF, JPG, PNG ou WEBP, com até 10 MB por arquivo. Os horários são variáveis: após recebermos os documentos, o médico anestesista envia o link da consulta pelo WhatsApp informado.</p>
+              </div>
+              <label className="document-field">
+                Laudo do cardiologista
+                <input name="cardiologistReport" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" multiple onChange={updateDocumentFiles} />
+                {documentFiles.cardiologistReport.length > 0 ? <small>{documentFiles.cardiologistReport.map((file) => `${file.name} (${formatFileSize(file.size)})`).join(' • ')}</small> : null}
+              </label>
+              <label className="document-field">
+                Exames de laboratório
+                <input name="labExams" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" multiple onChange={updateDocumentFiles} />
+                {documentFiles.labExams.length > 0 ? <small>{documentFiles.labExams.map((file) => `${file.name} (${formatFileSize(file.size)})`).join(' • ')}</small> : null}
+              </label>
+              <label className="document-field">
+                Comprovante do Pix
+                <input name="pixReceipt" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" multiple onChange={updateDocumentFiles} />
+                {documentFiles.pixReceipt.length > 0 ? <small>{documentFiles.pixReceipt.map((file) => `${file.name} (${formatFileSize(file.size)})`).join(' • ')}</small> : null}
+              </label>
+            </fieldset>
             <label className="form-consent">
               <input name="consent" type="checkbox" checked={form.consent} onChange={updateField} required />
-              <span>Declaro que li e aceito a <a href="/politica-de-privacidade" target="_blank" rel="noreferrer">Política de Privacidade</a> e os <a href="/termos" target="_blank" rel="noreferrer">Termos de Uso</a>, autorizando o uso dessas informações para orientação pré-anestésica.</span>
+              <span>Declaro que li e aceito a <a href="/politica-de-privacidade" target="_blank" rel="noreferrer">Política de Privacidade</a> e os <a href="/termos" target="_blank" rel="noreferrer">Termos de Uso</a>, autorizando o uso dessas informações e dos documentos de saúde enviados para orientação pré-anestésica.</span>
             </label>
             {message ? <p className={`form-message form-message--${status}`}>{message}</p> : null}
             <button className="button" type="submit" disabled={status === 'submitting'}>
@@ -666,7 +742,8 @@ function PreAssessmentPage({ session }) {
           </form>
           <aside className="form-note">
             <h2>Como esses dados serão usados?</h2>
-            <p>As informações serão salvas para contato e usadas para gerar uma minuta de relatório pré-anestésico para revisão médica.</p>
+            <p>As informações e os documentos serão salvos para contato, conferência da equipe e geração de uma minuta de relatório pré-anestésico para revisão médica. Os arquivos ficam em área restrita, acessível somente à equipe autorizada.</p>
+            <p>Valor da consulta online: R$ 160 por Pix para o CNPJ 29.168.494/0001-08, da ALM Anestesia LTDA.</p>
             <p>O paciente só deve seguir orientações após avaliação final da equipe médica.</p>
             <p>Não envie dados de emergência por este formulário. Em caso de urgência, procure atendimento médico imediato.</p>
           </aside>
@@ -1213,7 +1290,12 @@ function AdminPage() {
                 >
                   <span>{assessment.patient_name}</span>
                   <small>{assessment.procedure_name}</small>
-                  <em>{assessment.report_status}{Number(assessment.file_count) > 0 ? ` · ${assessment.file_count} arquivo(s)` : ''}</em>
+                  <span className="admin-document-badges" aria-label="Documentos recebidos">
+                    <i className={Number(assessment.cardiologist_report_count) > 0 ? 'received' : ''}>Laudo {Number(assessment.cardiologist_report_count) > 0 ? '✓' : '—'}</i>
+                    <i className={Number(assessment.lab_exams_count) > 0 ? 'received' : ''}>Exames {Number(assessment.lab_exams_count) > 0 ? '✓' : '—'}</i>
+                    <i className={Number(assessment.pix_receipt_count) > 0 ? 'received' : ''}>Pix {Number(assessment.pix_receipt_count) > 0 ? '✓' : '—'}</i>
+                  </span>
+                  <em>{assessment.report_status}{Number(assessment.file_count) > 0 ? ` · ${assessment.file_count} arquivo(s) do portal` : ''}</em>
                 </button>
               ))}
             </section>
@@ -1289,8 +1371,28 @@ function AdminPage() {
                   <p><strong>Alergias:</strong> {selectedAssessment.allergies || 'Não informado'}</p>
                   <p><strong>Exames:</strong> {selectedAssessment.exams || 'Não apresentado'}</p>
                 </div>
+                <div className="admin-documents">
+                  <h3>Documentos recebidos</h3>
+                  {selectedAssessment.documents?.length > 0 ? (
+                    <ul>
+                      {selectedAssessment.documents.map((document) => (
+                        <li key={document.id}>
+                          <span>
+                            <strong>{documentTypeLabels[document.document_type] || document.document_type}</strong>
+                            <small>{document.original_name} • {formatFileSize(document.size_bytes)}</small>
+                          </span>
+                          <a className="button button--outline" href={`/api/admin/pre-assessments/${selectedAssessment.id}/documents/${document.id}/download`}>
+                            Baixar
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Nenhum documento enviado nesta pré-avaliação.</p>
+                  )}
+                </div>
                 <div className="admin-clinical">
-                  <h3>Arquivos enviados pelo paciente</h3>
+                  <h3>Arquivos enviados pelo paciente no portal</h3>
                   <AssessmentFiles files={selectedAssessment.files || []} basePath={`/api/admin/pre-assessments/${selectedAssessment.id}/files`} />
                 </div>
                 <div className="admin-report">

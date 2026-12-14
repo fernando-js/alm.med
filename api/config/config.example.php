@@ -17,6 +17,14 @@ return [
         'admin_setup_code' => 'COLOQUE_UM_CODIGO_FORTE_PARA_CRIAR_O_PRIMEIRO_ADMIN',
         'debug' => false,
     ],
+    'uploads' => [
+        // Deixe vazio para usar alm-uploads ao lado de public_html e alm-config.
+        // Se preencher, use um caminho absoluto FORA de public_html.
+        'dir' => '',
+        'max_file_bytes' => 10485760, // 10 MB por arquivo
+        'max_total_bytes' => 31457280, // 30 MB no total
+        'max_files' => 12,
+    ],
     'openai' => [
         'api_key' => 'COLOQUE_A_CHAVE_OPENAI_DIRETAMENTE_NA_HOSTINGER',
         'model' => 'gpt-5',

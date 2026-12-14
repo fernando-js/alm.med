@@ -61,6 +61,13 @@ Configuração inicial:
 12. A conferência de medicamentos e a minuta de APA são apoio à triagem: não substituem avaliação médica, protocolo institucional ou orientação individualizada do anestesiologista/cirurgião/médico prescritor.
 13. Não versionar nem compartilhar `config.php`.
 
+## Documentos da pré-avaliação
+
+A página `/pre-avaliacao`, acessada com a conta do paciente, aceita o envio opcional de laudo do cardiologista, exames de laboratório (múltiplos arquivos) e comprovante do Pix da consulta pré-anestésica online (R$ 160, Pix para o CNPJ 29.168.494/0001-08, da ALM Anestesia LTDA). Formatos aceitos: PDF, JPG, PNG e WEBP, com limite padrão de 10 MB por arquivo, 30 MB no total e 12 arquivos por envio. Os limites podem ser ajustados em `uploads.max_file_bytes`, `uploads.max_total_bytes` e `uploads.max_files` no `alm-config/config.php`. Confira também `upload_max_filesize` (pelo menos `10M`) e `post_max_size` (pelo menos `32M`) do PHP na Hostinger.
+
+Os arquivos **não** ficam em `public_html` e não têm URL pública. Por padrão são salvos em `alm-uploads/pre-assessments/<id-da-avaliação>/`, ao lado de `public_html` e `alm-config`, com nome aleatório e permissões restritas (pastas `0700`, arquivos `0600`, quando o servidor permite). Para usar outro local, informe um caminho absoluto fora de `public_html` em `uploads.dir`; caminhos dentro da pasta pública são recusados. O download é feito somente pelo painel `/admin`, com login de admin ou secretaria, pelo endpoint autenticado da API.
+
+A tabela `pre_anesthetic_documents` é criada automaticamente pela API quando necessária (e também está em `api/database/schema.sql` para instalações novas), sem apagar dados existentes. Antes de publicar, garanta que o usuário do PHP consiga criar e escrever em `alm-uploads` ao lado de `public_html`; se a hospedagem não permitir, crie a pasta manualmente com permissão de escrita apenas para o usuário do site. Faça backup dessa pasta junto com o banco de dados, pois os metadados ficam no MySQL e os arquivos ficam no disco.
 
 ## Área do paciente
 

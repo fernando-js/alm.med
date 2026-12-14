@@ -133,3 +133,16 @@ CREATE TABLE medication_guidance_cache (
   INDEX idx_medication_cache_lookup (medication_normalized, context_hash),
   INDEX idx_medication_cache_updated (updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE pre_anesthetic_documents (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  assessment_id BIGINT UNSIGNED NOT NULL,
+  document_type ENUM('laudo_cardiologista','exames_laboratorio','comprovante_pix') NOT NULL,
+  original_name VARCHAR(255) NOT NULL,
+  stored_name VARCHAR(120) NOT NULL,
+  mime_type VARCHAR(100) NOT NULL,
+  size_bytes BIGINT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_pre_anesthetic_documents_assessment_type (assessment_id, document_type),
+  CONSTRAINT fk_pre_anesthetic_documents_assessment FOREIGN KEY (assessment_id) REFERENCES pre_anesthetic_assessments(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
