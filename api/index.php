@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-const ALM_API_VERSION = 'patient-portal-v1';
+const ALM_API_VERSION = 'patient-portal-v2-documents';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -75,6 +75,219 @@ function ensurePreAssessmentStorage(): void {
         CONSTRAINT fk_patient_access_patient FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
         CONSTRAINT fk_patient_access_assessment FOREIGN KEY (assessment_id) REFERENCES pre_anesthetic_assessments(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+    db()->exec("CREATE TABLE IF NOT EXISTS pre_anesthetic_documents (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        assessment_id BIGINT UNSIGNED NOT NULL,
+        document_type ENUM('laudo_cardiologista','exames_laboratorio','comprovante_pix') NOT NULL,
+        original_name VARCHAR(255) NOT NULL,
+        stored_name VARCHAR(120) NOT NULL,
+        mime_type VARCHAR(100) NOT NULL,
+        size_bytes BIGINT UNSIGNED NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_pre_anesthetic_documents_assessment_type (assessment_id, document_type),
+        CONSTRAINT fk_pre_anesthetic_documents_assessment FOREIGN KEY (assessment_id) REFERENCES pre_anesthetic_assessments(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+}
+
+function documentUploadLimits(): array {
+    global $config;
+    $uploads = is_array($config['uploads'] ?? null) ? $config['uploads'] : [];
+    return [
+        'max_file_bytes' => max(1024, min((int)($uploads['max_file_bytes'] ?? 10485760), 26214400)),
+        'max_total_bytes' => max(1024, min((int)($uploads['max_total_bytes'] ?? 31457280), 52428800)),
+        'max_files' => max(1, min((int)($uploads['max_files'] ?? 12), 20)),
+    ];
+}
+
+function documentUploadBaseDir(): string {
+    global $config;
+    $configured = trim((string)($config['uploads']['dir'] ?? ''));
+    if ($configured !== '') {
+        return rtrim($configured, DIRECTORY_SEPARATOR);
+    }
+
+    // api/index.php fica em public_html/api; o padrão fica ao lado de
+    // public_html e de alm-config, fora da raiz pública do site.
+    return dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'alm-uploads';
+}
+
+function documentUploadDirIsPublic(string $baseDir): bool {
+    $isAbsolute = str_starts_with($baseDir, '/') || preg_match('/^[A-Za-z]:[\\\\\/]/', $baseDir);
+    if (!$isAbsolute) return true;
+    $normalizedBase = rtrim(str_replace('\\', '/', $baseDir), '/');
+    $realBase = realpath($baseDir);
+    if ($realBase) $normalizedBase = rtrim(str_replace('\\', '/', $realBase), '/');
+    $publicDir = realpath(dirname(__DIR__)) ?: dirname(__DIR__);
+    $normalizedPublic = rtrim(str_replace('\\', '/', $publicDir), '/');
+    return $normalizedBase === $normalizedPublic || str_starts_with($normalizedBase . '/', $normalizedPublic . '/');
+}
+
+function ensureDocumentUploadDir(int $assessmentId): string {
+    $baseDir = documentUploadBaseDir();
+    if (documentUploadDirIsPublic($baseDir)) {
+        throw new RuntimeException('Diretório de uploads configurado dentro da pasta pública do site.');
+    }
+
+    $dir = $baseDir . DIRECTORY_SEPARATOR . 'pre-assessments' . DIRECTORY_SEPARATOR . $assessmentId;
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+        throw new RuntimeException('Não foi possível criar a pasta segura de documentos no servidor.');
+    }
+    @chmod($baseDir, 0700);
+    @chmod(dirname($dir), 0700);
+    @chmod($dir, 0700);
+    if (!is_writable($dir)) {
+        throw new RuntimeException('A pasta segura de documentos não tem permissão de escrita no servidor.');
+    }
+    return $dir;
+}
+
+function assertDocumentUploadStorageReady(): void {
+    $baseDir = documentUploadBaseDir();
+    if (documentUploadDirIsPublic($baseDir)) {
+        respond(['error' => 'Envio de documentos temporariamente indisponível. Entre em contato com a ALM.'], 503);
+    }
+    $dir = $baseDir . DIRECTORY_SEPARATOR . 'pre-assessments';
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+        respond(['error' => 'Envio de documentos temporariamente indisponível. Entre em contato com a ALM.'], 503);
+    }
+    @chmod($baseDir, 0700);
+    @chmod($dir, 0700);
+    if (!is_writable($dir)) {
+        respond(['error' => 'Envio de documentos temporariamente indisponível. Entre em contato com a ALM.'], 503);
+    }
+}
+
+function normalizedUploadedFiles(): array {
+    $fields = [
+        'cardiologist_report' => 'laudo_cardiologista',
+        'lab_exams' => 'exames_laboratorio',
+        'pix_receipt' => 'comprovante_pix',
+    ];
+    $files = [];
+    foreach ($fields as $field => $type) {
+        if (!isset($_FILES[$field]) || !is_array($_FILES[$field])) continue;
+        $upload = $_FILES[$field];
+        $names = is_array($upload['name'] ?? null) ? $upload['name'] : [$upload['name'] ?? ''];
+        foreach ($names as $index => $name) {
+            $error = is_array($upload['error'] ?? null) ? (int)($upload['error'][$index] ?? UPLOAD_ERR_NO_FILE) : (int)($upload['error'] ?? UPLOAD_ERR_NO_FILE);
+            if ($error === UPLOAD_ERR_NO_FILE || trim((string)$name) === '') continue;
+            $files[] = [
+                'type' => $type,
+                'name' => (string)$name,
+                'tmp_name' => is_array($upload['tmp_name'] ?? null) ? (string)($upload['tmp_name'][$index] ?? '') : (string)($upload['tmp_name'] ?? ''),
+                'error' => $error,
+                'size' => is_array($upload['size'] ?? null) ? (int)($upload['size'][$index] ?? 0) : (int)($upload['size'] ?? 0),
+            ];
+        }
+    }
+    return $files;
+}
+
+function validateUploadedDocuments(array $files): array {
+    $limits = documentUploadLimits();
+    if (count($files) > $limits['max_files']) {
+        respond(['error' => 'Envie no máximo ' . $limits['max_files'] . ' arquivos por pré-avaliação.'], 422);
+    }
+
+    $allowed = [
+        'pdf' => 'application/pdf',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+        'webp' => 'image/webp',
+    ];
+    $perTypeLimits = ['laudo_cardiologista' => 3, 'exames_laboratorio' => 10, 'comprovante_pix' => 3];
+    $counts = array_fill_keys(array_keys($perTypeLimits), 0);
+    $totalBytes = 0;
+    $validated = [];
+
+    foreach ($files as $file) {
+        $counts[$file['type']]++;
+        if ($counts[$file['type']] > $perTypeLimits[$file['type']]) {
+            respond(['error' => 'Quantidade de arquivos excedida para um dos tipos de documento.'], 422);
+        }
+        if ($file['error'] !== UPLOAD_ERR_OK || $file['tmp_name'] === '' || !is_uploaded_file($file['tmp_name'])) {
+            $message = in_array($file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+                ? 'Um arquivo excede o tamanho permitido pelo servidor.'
+                : 'Falha no envio de um arquivo. Tente novamente.';
+            respond(['error' => $message], 422);
+        }
+        $size = filesize($file['tmp_name']);
+        if ($size === false || $size <= 0 || $size !== $file['size']) {
+            respond(['error' => 'Arquivo vazio ou inválido.'], 422);
+        }
+        if ($size > $limits['max_file_bytes']) {
+            respond(['error' => 'Cada arquivo pode ter no máximo ' . round($limits['max_file_bytes'] / 1048576, 1) . ' MB.'], 422);
+        }
+        $totalBytes += $size;
+        if ($totalBytes > $limits['max_total_bytes']) {
+            respond(['error' => 'O total de arquivos pode ter no máximo ' . round($limits['max_total_bytes'] / 1048576, 1) . ' MB.'], 422);
+        }
+
+        $originalName = mb_substr(basename(str_replace('\\', '/', $file['name'])), 0, 255);
+        $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        if (!isset($allowed[$extension])) {
+            respond(['error' => 'Envie somente arquivos PDF, JPG, PNG ou WEBP.'], 422);
+        }
+
+        $finfo = function_exists('finfo_open') ? finfo_open(FILEINFO_MIME_TYPE) : false;
+        $mime = $finfo ? (string)finfo_file($finfo, $file['tmp_name']) : '';
+        if ($finfo) finfo_close($finfo);
+        if ($mime !== $allowed[$extension]) {
+            respond(['error' => 'O conteúdo de um arquivo não corresponde ao formato informado.'], 422);
+        }
+        if ($extension === 'pdf') {
+            $handle = fopen($file['tmp_name'], 'rb');
+            $header = $handle ? fread($handle, 5) : false;
+            if ($handle) fclose($handle);
+            if ($header !== '%PDF-') respond(['error' => 'Arquivo PDF inválido.'], 422);
+        } elseif (@getimagesize($file['tmp_name']) === false) {
+            respond(['error' => 'Arquivo de imagem inválido.'], 422);
+        }
+
+        $validated[] = [
+            'type' => $file['type'],
+            'original_name' => $originalName,
+            'tmp_name' => $file['tmp_name'],
+            'extension' => $extension === 'jpeg' ? 'jpg' : $extension,
+            'mime_type' => $mime,
+            'size_bytes' => $size,
+        ];
+    }
+
+    return $validated;
+}
+
+function storeUploadedDocuments(int $assessmentId, array $documents): array {
+    if (!$documents) return [];
+    $dir = ensureDocumentUploadDir($assessmentId);
+    $storedPaths = [];
+    try {
+        $stmt = db()->prepare('INSERT INTO pre_anesthetic_documents (assessment_id, document_type, original_name, stored_name, mime_type, size_bytes) VALUES (?, ?, ?, ?, ?, ?)');
+        foreach ($documents as $document) {
+            $storedName = bin2hex(random_bytes(24)) . '.' . $document['extension'];
+            $destination = $dir . DIRECTORY_SEPARATOR . $storedName;
+            if (!move_uploaded_file($document['tmp_name'], $destination)) {
+                throw new RuntimeException('Não foi possível salvar um documento no servidor.');
+            }
+            @chmod($destination, 0600);
+            $storedPaths[] = $destination;
+            $stmt->execute([$assessmentId, $document['type'], $document['original_name'], $storedName, $document['mime_type'], $document['size_bytes']]);
+        }
+    } catch (Throwable $exception) {
+        foreach ($storedPaths as $path) @unlink($path);
+        throw $exception;
+    }
+    return $storedPaths;
+}
+
+function documentCountsByType(array $documents): array {
+    $counts = ['laudo_cardiologista' => 0, 'exames_laboratorio' => 0, 'comprovante_pix' => 0];
+    foreach ($documents as $document) {
+        if (isset($counts[$document['type']])) $counts[$document['type']]++;
+    }
+    return $counts;
 }
 
 function ensureAdminStorage(): void {
@@ -715,7 +928,10 @@ if ($method === 'GET' && $path === '/admin/pre-assessments') {
         COALESCE(portal.patient_name,p.name) AS patient_name, p.cpf,
         COALESCE(portal.birth_date,p.birth_date) AS birth_date, COALESCE(portal.whatsapp,p.whatsapp) AS whatsapp,
         COALESCE(portal.email,p.email) AS email, CASE WHEN portal.assessment_id IS NULL THEN p.city ELSE portal.city END AS city,
-        (SELECT COUNT(*) FROM patient_assessment_files f WHERE f.assessment_id=a.id) AS file_count
+        (SELECT COUNT(*) FROM patient_assessment_files f WHERE f.assessment_id=a.id) AS file_count,
+        (SELECT COUNT(*) FROM pre_anesthetic_documents d WHERE d.assessment_id=a.id AND d.document_type='laudo_cardiologista') AS cardiologist_report_count,
+        (SELECT COUNT(*) FROM pre_anesthetic_documents d WHERE d.assessment_id=a.id AND d.document_type='exames_laboratorio') AS lab_exams_count,
+        (SELECT COUNT(*) FROM pre_anesthetic_documents d WHERE d.assessment_id=a.id AND d.document_type='comprovante_pix') AS pix_receipt_count
         FROM pre_anesthetic_assessments a
         INNER JOIN patients p ON p.id = a.patient_id
         LEFT JOIN patient_portal_assessments portal ON portal.assessment_id=a.id
@@ -741,7 +957,39 @@ if ($method === 'GET' && preg_match('#^/admin/pre-assessments/(\d+)$#', $path, $
     $assessment = $stmt->fetch();
     if (!$assessment) respond(['error' => 'Avaliação não encontrada'], 404);
     $assessment['files'] = patientAssessmentFiles((int)$assessment['id']);
+    $documentsStmt = db()->prepare('SELECT id, document_type, original_name, mime_type, size_bytes, created_at FROM pre_anesthetic_documents WHERE assessment_id=? ORDER BY document_type, created_at, id');
+    $documentsStmt->execute([(int)$matches[1]]);
+    $assessment['documents'] = $documentsStmt->fetchAll();
     respond(['data' => $assessment]);
+}
+
+if ($method === 'GET' && preg_match('#^/admin/pre-assessments/(\d+)/documents/(\d+)/download$#', $path, $matches)) {
+    requireAdmin();
+    ensurePreAssessmentStorage();
+    $stmt = db()->prepare('SELECT id, assessment_id, original_name, stored_name, mime_type, size_bytes FROM pre_anesthetic_documents WHERE assessment_id=? AND id=? LIMIT 1');
+    $stmt->execute([(int)$matches[1], (int)$matches[2]]);
+    $document = $stmt->fetch();
+    if (!$document) respond(['error' => 'Documento não encontrado'], 404);
+
+    $storedName = (string)$document['stored_name'];
+    if (!preg_match('/^[a-f0-9]{48}\.(pdf|jpg|png|webp)$/', $storedName)) {
+        respond(['error' => 'Documento inválido'], 404);
+    }
+    $dir = documentUploadBaseDir() . DIRECTORY_SEPARATOR . 'pre-assessments' . DIRECTORY_SEPARATOR . (int)$document['assessment_id'];
+    $realDir = realpath($dir);
+    $realPath = $realDir ? realpath($realDir . DIRECTORY_SEPARATOR . $storedName) : false;
+    if (!$realDir || !$realPath || !str_starts_with($realPath, $realDir . DIRECTORY_SEPARATOR) || !is_file($realPath)) {
+        respond(['error' => 'Arquivo não encontrado no servidor'], 404);
+    }
+
+    $downloadName = preg_replace('/[\r\n"\\\\\/]+/', '_', basename((string)$document['original_name'])) ?: 'documento';
+    header('Content-Type: ' . $document['mime_type']);
+    header('Content-Length: ' . filesize($realPath));
+    header('Content-Disposition: attachment; filename="' . $downloadName . '"; filename*=UTF-8\'\'' . rawurlencode($downloadName));
+    header('Cache-Control: private, no-store, max-age=0');
+    header('X-Content-Type-Options: nosniff');
+    readfile($realPath);
+    exit;
 }
 
 if ($method === 'POST' && preg_match('#^/admin/pre-assessments/(\d+)/mark-reviewed$#', $path, $matches)) {
@@ -879,10 +1127,22 @@ if ($method === 'POST' && $path === '/pre-assessment') {
     $account = requirePatientAccount();
     requirePatientCsrf();
     $GLOBALS['alm_error_stage'] = 'pre_assessment_payload';
-    $payload = json_decode(file_get_contents('php://input') ?: '[]', true);
+    $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
+    if (str_contains($contentType, 'multipart/form-data')) {
+        $payload = json_decode((string)($_POST['payload'] ?? ''), true);
+        if (!is_array($payload)) {
+            $payload = $_POST;
+            unset($payload['payload']);
+            if (isset($payload['consent'])) $payload['consent'] = filter_var($payload['consent'], FILTER_VALIDATE_BOOLEAN);
+        }
+    } else {
+        $payload = json_decode(file_get_contents('php://input') ?: '[]', true);
+    }
     if (!is_array($payload)) {
         respond(['error' => 'Dados inválidos'], 400);
     }
+    $uploadedDocuments = validateUploadedDocuments(normalizedUploadedFiles());
+    $documentCounts = documentCountsByType($uploadedDocuments);
 
     $field = static fn (string $key, int $max = 2500): string => trim(mb_substr((string)($payload[$key] ?? ''), 0, $max));
     if ($field('website', 200) !== '') {
@@ -919,6 +1179,8 @@ if ($method === 'POST' && $path === '/pre-assessment') {
     if (!$parsedBirthDate || $parsedBirthDate->format('Y-m-d') !== $birthDate || $parsedBirthDate > new DateTimeImmutable('today')) {
         respond(['error' => 'Informe uma data de nascimento válida.'], 422);
     }
+
+    if ($uploadedDocuments) assertDocumentUploadStorageReady();
 
     $GLOBALS['alm_error_stage'] = 'pre_assessment_storage';
     ensurePatientPortalStorage();
@@ -985,15 +1247,18 @@ if ($method === 'POST' && $path === '/pre-assessment') {
             (assessment_id, account_id, request_id, patient_name, birth_date, whatsapp, email, address, city)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
         $link->execute([$assessmentId, $account['id'], $requestId, $patientName, $birthDate, $whatsapp, $email, $address, $field('city', 120) ?: null]);
+        $GLOBALS['alm_error_stage'] = 'pre_assessment_documents';
+        storeUploadedDocuments($assessmentId, $uploadedDocuments);
         db()->commit();
     } catch (Throwable $exception) {
-        db()->rollBack();
+        if (db()->inTransaction()) db()->rollBack();
         if ($exception instanceof PDOException && (int)($exception->errorInfo[1] ?? 0) === 1062) {
             $previousId = previousPatientAssessment($account['id'], $requestId);
             if ($previousId !== null) confirmPatientAssessment($previousId);
         }
         throw $exception;
     }
+
 
     $aiReport = null;
     $reportStatus = 'pending';
@@ -1095,6 +1360,7 @@ PROMPT;
     $mailFromEmail = filter_var($config['app']['mail_from_email'] ?? '', FILTER_VALIDATE_EMAIL) ? $config['app']['mail_from_email'] : $notificationEmail;
     $mailFromName = trim((string)($config['app']['mail_from_name'] ?? 'ALM Anestesia')) ?: 'ALM Anestesia';
     $emailBody = "Nova pré-avaliação recebida no portal da ALM. APA #{$assessmentId}.\n\n"
+        . "Documentos recebidos: laudo do cardiologista ({$documentCounts['laudo_cardiologista']}), exames de laboratório ({$documentCounts['exames_laboratorio']}), comprovante do Pix ({$documentCounts['comprovante_pix']}).\n\n"
         . 'Acesse o painel da equipe: ' . siteUrl('/admin');
     $GLOBALS['alm_error_stage'] = 'pre_assessment_email_notice';
     try {
@@ -1111,7 +1377,8 @@ PROMPT;
     $GLOBALS['alm_error_stage'] = 'pre_assessment_whatsapp_notice';
     try {
         if (!empty($config['whatsapp']['notify_team_on_submit'])) {
-            $teamMessage = "ALM Anestesia: nova pré-avaliação recebida. APA #{$assessmentId}. Pré-laudo: {$reportStatus}. Aguardando avaliação médica final em " . siteUrl('/admin');
+            $documentsNotice = $uploadedDocuments ? ' Documentos recebidos para conferência no painel.' : '';
+            $teamMessage = "ALM Anestesia: nova pré-avaliação recebida. APA #{$assessmentId}. Pré-laudo: {$reportStatus}.{$documentsNotice} Aguardando avaliação médica final em " . siteUrl('/admin');
             sendTeamWhatsAppNotice($teamMessage);
         }
 
