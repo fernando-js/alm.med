@@ -10,15 +10,22 @@ if (!is_file($configFile)) {
     exit;
 }
 $config = require $configFile;
-session_name('alm_admin_session');
+if ($isPortalRequest) {
+    ini_set('session.use_strict_mode', '1');
+}
+session_name($isPortalRequest ? 'alm_patient_session' : 'alm_admin_session');
 session_set_cookie_params([
     'lifetime' => 0,
-    'path' => '/',
-    'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),
+    'path' => $isPortalRequest ? '/api' : '/',
+    'secure' => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || ($isPortalRequest && str_starts_with((string)($config['app']['allowed_origin'] ?? ''), 'https://')),
     'httponly' => true,
     'samesite' => 'Strict',
 ]);
 session_start();
+if ($isPortalRequest || str_starts_with($path, '/admin/')) {
+    header('Cache-Control: no-store, private');
+}
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: SAMEORIGIN');
@@ -156,7 +163,7 @@ function sendTeamWhatsAppNotice(string $message): void {
 set_exception_handler(function (Throwable $exception) use ($config): void {
     error_log($exception->getMessage());
     $response = [
-        'error' => $config['app']['debug'] ? $exception->getMessage() : 'Erro interno no servidor',
+        'error' => !empty($config['app']['debug']) && empty($GLOBALS['isPortalRequest']) ? $exception->getMessage() : 'Erro interno no servidor',
     ];
     if (!empty($GLOBALS['alm_error_stage'])) {
         $response['stage'] = $GLOBALS['alm_error_stage'];

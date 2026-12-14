@@ -1,11 +1,13 @@
 <?php
 declare(strict_types=1);
-require __DIR__ . '/config/bootstrap.php';
-const ALM_API_VERSION = '2026-08-02-medication-guidance-cache';
+const ALM_API_VERSION = 'patient-portal-v1';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-$path = preg_replace('#^/api#', '', $path) ?: '/';
+$path = preg_replace('#^/api(?=/|$)#', '', $path) ?: '/';
+$isPortalRequest = str_starts_with($path, '/portal/') || $path === '/pre-assessment';
+require __DIR__ . '/config/bootstrap.php';
+require __DIR__ . '/config/patient-portal.php';
 if ($method === 'OPTIONS') { http_response_code(204); exit; }
 if ($method === 'GET' && $path === '/health') respond(['status' => 'ok', 'app' => 'alm-api', 'version' => ALM_API_VERSION]);
 function ensurePreAssessmentStorage(): void {
@@ -548,6 +550,64 @@ function createPatientAccessUrl(int $patientId, int $assessmentId): string {
     return siteUrl('/paciente/acesso?token=' . rawurlencode($token));
 }
 
+if ($method === 'GET' && $path === '/portal/session') {
+    respond(['data' => ['user' => patientAccount(), 'csrfToken' => patientCsrfToken()]]);
+}
+
+if ($method === 'POST' && preg_match('#^/portal/(register|resend|login|logout|verify|forgot|reset)$#', $path, $matches)) {
+    handlePatientAuth($matches[1]);
+}
+
+if ($method === 'GET' && $path === '/portal/assessments') {
+    $account = requirePatientAccount();
+    ensurePatientPortalStorage();
+    $stmt = db()->prepare('SELECT a.id, a.created_at, a.updated_at, a.status, a.procedure_name
+        FROM patient_portal_assessments p
+        INNER JOIN pre_anesthetic_assessments a ON a.id=p.assessment_id
+        WHERE p.account_id=? ORDER BY a.id DESC');
+    $stmt->execute([$account['id']]);
+    $assessments = $stmt->fetchAll();
+    foreach ($assessments as &$assessment) {
+        $assessment['status_label'] = assessmentStatusLabel($assessment['status']);
+    }
+    unset($assessment);
+    respond(['data' => $assessments]);
+}
+
+if (preg_match('#^/portal/assessments/([1-9][0-9]*)/files(?:/([1-9][0-9]*))?$#', $path, $matches)) {
+    $account = requirePatientAccount();
+    $assessmentId = (int)$matches[1];
+    ensurePatientPortalStorage();
+
+    if ($method === 'GET' && isset($matches[2])) {
+        downloadPatientAssessmentFile($assessmentId, (int)$matches[2], $account['id']);
+    }
+    if ($method === 'GET') {
+        $stmt = db()->prepare('SELECT 1 FROM patient_portal_assessments WHERE assessment_id=? AND account_id=?');
+        $stmt->execute([$assessmentId, $account['id']]);
+        if (!$stmt->fetchColumn()) respond(['error' => 'Avaliação não encontrada.'], 404);
+        respond(['data' => patientAssessmentFiles($assessmentId)]);
+    }
+    if ($method === 'POST' && !isset($matches[2])) {
+        requirePatientCsrf();
+        enforcePortalRateLimit('portal-uploads:' . $account['id'], 40, 3600);
+        uploadPatientAssessmentFile($assessmentId, $account['id']);
+    }
+}
+
+if ($method === 'POST' && $path === '/portal/medication-guidance') {
+    $account = requirePatientAccount();
+    requirePatientCsrf();
+    require __DIR__ . '/config/patient-guidance.php';
+    consultPatientMedicationAi($account['id']);
+}
+
+if ($method === 'GET' && preg_match('#^/admin/pre-assessments/([1-9][0-9]*)/files/([1-9][0-9]*)$#', $path, $matches)) {
+    requireAdmin();
+    ensurePatientPortalStorage();
+    downloadPatientAssessmentFile((int)$matches[1], (int)$matches[2]);
+}
+
 if ($method === 'POST' && $path === '/admin/setup') {
     global $config;
     ensureAdminStorage();
@@ -649,37 +709,48 @@ if ($method === 'POST' && $path === '/admin/users') {
 
 if ($method === 'GET' && $path === '/admin/pre-assessments') {
     requireAdmin();
-    ensurePreAssessmentStorage();
+    ensurePatientPortalStorage();
     $stmt = db()->query("SELECT
         a.id, a.patient_id, a.procedure_name, a.surgery_date, a.hospital, a.status, a.report_status, a.created_at,
-        p.name AS patient_name, p.cpf, p.birth_date, p.whatsapp, p.email, p.city
+        COALESCE(portal.patient_name,p.name) AS patient_name, p.cpf,
+        COALESCE(portal.birth_date,p.birth_date) AS birth_date, COALESCE(portal.whatsapp,p.whatsapp) AS whatsapp,
+        COALESCE(portal.email,p.email) AS email, CASE WHEN portal.assessment_id IS NULL THEN p.city ELSE portal.city END AS city,
+        (SELECT COUNT(*) FROM patient_assessment_files f WHERE f.assessment_id=a.id) AS file_count
         FROM pre_anesthetic_assessments a
         INNER JOIN patients p ON p.id = a.patient_id
-        ORDER BY a.created_at DESC
+        LEFT JOIN patient_portal_assessments portal ON portal.assessment_id=a.id
+        ORDER BY a.updated_at DESC, a.id DESC
         LIMIT 100");
     respond(['data' => $stmt->fetchAll()]);
 }
 
 if ($method === 'GET' && preg_match('#^/admin/pre-assessments/(\d+)$#', $path, $matches)) {
     requireAdmin();
-    ensurePreAssessmentStorage();
+    ensurePatientPortalStorage();
     $stmt = db()->prepare("SELECT
-        a.*, p.name AS patient_name, p.cpf, p.birth_date, p.whatsapp, p.email, p.address, p.city
+        a.*, COALESCE(portal.patient_name,p.name) AS patient_name, p.cpf,
+        COALESCE(portal.birth_date,p.birth_date) AS birth_date, COALESCE(portal.whatsapp,p.whatsapp) AS whatsapp,
+        COALESCE(portal.email,p.email) AS email, COALESCE(portal.address,p.address) AS address,
+        CASE WHEN portal.assessment_id IS NULL THEN p.city ELSE portal.city END AS city
         FROM pre_anesthetic_assessments a
         INNER JOIN patients p ON p.id = a.patient_id
+        LEFT JOIN patient_portal_assessments portal ON portal.assessment_id=a.id
         WHERE a.id=?
         LIMIT 1");
     $stmt->execute([(int)$matches[1]]);
     $assessment = $stmt->fetch();
-    $assessment ? respond(['data' => $assessment]) : respond(['error' => 'Avaliação não encontrada'], 404);
+    if (!$assessment) respond(['error' => 'Avaliação não encontrada'], 404);
+    $assessment['files'] = patientAssessmentFiles((int)$assessment['id']);
+    respond(['data' => $assessment]);
 }
 
 if ($method === 'POST' && preg_match('#^/admin/pre-assessments/(\d+)/mark-reviewed$#', $path, $matches)) {
     requireAdmin();
-    ensurePreAssessmentStorage();
-    $stmt = db()->prepare("SELECT a.id, a.patient_id, a.procedure_name, a.status, p.whatsapp
+    ensurePatientPortalStorage();
+    $stmt = db()->prepare("SELECT a.id, a.patient_id, a.procedure_name, a.status, COALESCE(portal.whatsapp,p.whatsapp) AS whatsapp
         FROM pre_anesthetic_assessments a
         INNER JOIN patients p ON p.id = a.patient_id
+        LEFT JOIN patient_portal_assessments portal ON portal.assessment_id=a.id
         WHERE a.id=?
         LIMIT 1");
     $stmt->execute([(int)$matches[1]]);
@@ -721,18 +792,10 @@ if ($method === 'GET' && $path === '/patient/status') {
     $updateAccess = db()->prepare('UPDATE patient_access_tokens SET access_count=access_count+1, last_accessed_at=NOW() WHERE id=?');
     $updateAccess->execute([(int)$access['token_id']]);
 
-    $statusLabels = [
-        'awaiting_medical_review' => 'Aguardando avaliação médica final',
-        'reviewed' => 'Avaliação revisada pela equipe médica',
-        'contacted' => 'Contato realizado pela equipe',
-        'archived' => 'Atendimento arquivado',
-        'new' => 'Recebido pela equipe',
-    ];
-
     respond(['data' => [
         'assessmentId' => (int)$access['assessment_id'],
         'status' => $access['status'],
-        'statusLabel' => $statusLabels[$access['status']] ?? 'Em acompanhamento pela equipe',
+        'statusLabel' => assessmentStatusLabel($access['status']),
         'reportStatus' => $access['report_status'],
         'updatedAt' => $access['updated_at'],
         'contactWhatsApp' => 'https://wa.me/5533987128010',
@@ -740,6 +803,7 @@ if ($method === 'GET' && $path === '/patient/status') {
 }
 
 if ($method === 'POST' && $path === '/medication-guidance') {
+    requireAdmin();
     $payload = json_decode(file_get_contents('php://input') ?: '[]', true);
     if (!is_array($payload)) {
         respond(['error' => 'Dados inválidos'], 400);
@@ -812,6 +876,8 @@ if ($method === 'POST' && $path === '/medication-guidance') {
     respond(['data' => buildMedicationGuidanceResponse($items, $unknownLines, $usedAi, $aiError)]);
 }
 if ($method === 'POST' && $path === '/pre-assessment') {
+    $account = requirePatientAccount();
+    requirePatientCsrf();
     $GLOBALS['alm_error_stage'] = 'pre_assessment_payload';
     $payload = json_decode(file_get_contents('php://input') ?: '[]', true);
     if (!is_array($payload)) {
@@ -827,9 +893,13 @@ if ($method === 'POST' && $path === '/pre-assessment') {
         ]]);
     }
 
+    $requestId = $field('requestId', 36);
+    if (!preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/D', $requestId)) {
+        respond(['error' => 'Recarregue o formulário antes de enviar.'], 422);
+    }
     $patientName = $field('patientName', 180);
     $whatsapp = $field('whatsapp', 60);
-    $email = $field('email', 190);
+    $email = $account['email'];
     $cpf = $field('cpf', 20);
     $cpfDigits = preg_replace('/\D+/', '', $cpf) ?: '';
     $birthDate = $field('birthDate', 20);
@@ -845,115 +915,93 @@ if ($method === 'POST' && $path === '/pre-assessment') {
         respond(['error' => 'Informe um CPF válido com 11 dígitos.'], 422);
     }
 
-    $birthDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $birthDate) ? $birthDate : null;
-    if ($birthDate === null) {
+    $parsedBirthDate = DateTimeImmutable::createFromFormat('!Y-m-d', $birthDate);
+    if (!$parsedBirthDate || $parsedBirthDate->format('Y-m-d') !== $birthDate || $parsedBirthDate > new DateTimeImmutable('today')) {
         respond(['error' => 'Informe uma data de nascimento válida.'], 422);
     }
 
     $GLOBALS['alm_error_stage'] = 'pre_assessment_storage';
-    ensurePreAssessmentStorage();
-    db()->exec("CREATE TABLE IF NOT EXISTS submission_rate_limits (
-        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-        scope_hash CHAR(64) NOT NULL UNIQUE,
-        attempts INT UNSIGNED NOT NULL DEFAULT 0,
-        first_seen_at DATETIME NOT NULL,
-        last_seen_at DATETIME NOT NULL,
-        INDEX idx_submission_rate_first_seen (first_seen_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-
-    $rateScopes = [
-        ['hash' => hash('sha256', 'pre-assessment-ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown')), 'limit' => 5],
-        ['hash' => hash('sha256', 'pre-assessment-cpf:' . $cpfDigits), 'limit' => 3],
-    ];
-    $GLOBALS['alm_error_stage'] = 'pre_assessment_rate_limit';
-    foreach ($rateScopes as $scope) {
-        $stmt = db()->prepare('SELECT attempts, first_seen_at FROM submission_rate_limits WHERE scope_hash=? LIMIT 1');
-        $stmt->execute([$scope['hash']]);
-        $currentRate = $stmt->fetch();
-
-        if ($currentRate && strtotime((string)$currentRate['first_seen_at']) >= time() - 3600) {
-            if ((int)$currentRate['attempts'] >= $scope['limit']) {
-                respond(['error' => 'Muitas tentativas em pouco tempo. Aguarde antes de enviar novamente.'], 429);
-            }
-            $updateRate = db()->prepare('UPDATE submission_rate_limits SET attempts=attempts+1, last_seen_at=NOW() WHERE scope_hash=?');
-            $updateRate->execute([$scope['hash']]);
-        } elseif ($currentRate) {
-            $resetRate = db()->prepare('UPDATE submission_rate_limits SET attempts=1, first_seen_at=NOW(), last_seen_at=NOW() WHERE scope_hash=?');
-            $resetRate->execute([$scope['hash']]);
-        } else {
-            $insertRate = db()->prepare('INSERT INTO submission_rate_limits (scope_hash, attempts, first_seen_at, last_seen_at) VALUES (?, 1, NOW(), NOW())');
-            $insertRate->execute([$scope['hash']]);
-        }
-    }
+    ensurePatientPortalStorage();
+    $previousId = previousPatientAssessment($account['id'], $requestId);
+    if ($previousId !== null) confirmPatientAssessment($previousId);
+    enforcePortalRateLimit('portal-pre-assessment-account:' . $account['id'], 5, 3600);
+    enforcePortalRateLimit('portal-pre-assessment-ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 30, 3600);
+    session_write_close();
 
     $surgeryDate = $field('surgeryDate', 20);
     $surgeryDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $surgeryDate) ? $surgeryDate : null;
 
-    $GLOBALS['alm_error_stage'] = 'pre_assessment_patient_upsert';
-    $patientStmt = db()->prepare("INSERT INTO patients (
-        name, cpf, birth_date, whatsapp, email, address, city, consent_accepted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
-    ON DUPLICATE KEY UPDATE
-        id = LAST_INSERT_ID(id),
-        name = VALUES(name),
-        birth_date = VALUES(birth_date),
-        whatsapp = VALUES(whatsapp),
-        email = VALUES(email),
-        address = VALUES(address),
-        city = VALUES(city),
-        consent_accepted_at = VALUES(consent_accepted_at)");
-    $patientStmt->execute([
-        $patientName,
-        $cpfDigits,
-        $birthDate,
-        $whatsapp,
-        $email,
-        $address,
-        $field('city', 120) ?: null,
-    ]);
-    $patientId = (int)db()->lastInsertId();
+    db()->beginTransaction();
+    try {
+        $GLOBALS['alm_error_stage'] = 'pre_assessment_patient_upsert';
+        $patientStmt = db()->prepare("INSERT INTO patients (
+            name, cpf, birth_date, whatsapp, email, address, city, consent_accepted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+        ON DUPLICATE KEY UPDATE
+            id = LAST_INSERT_ID(id)");
+        $patientStmt->execute([
+            $patientName,
+            $cpfDigits,
+            $birthDate,
+            $whatsapp,
+            $email,
+            $address,
+            $field('city', 120) ?: null,
+        ]);
+        $patientId = (int)db()->lastInsertId();
 
-    $GLOBALS['alm_error_stage'] = 'pre_assessment_insert_assessment';
-    $stmt = db()->prepare("INSERT INTO pre_anesthetic_assessments (
-        patient_id, surgery_date, surgeon_name, hospital, procedure_name, anesthesia_type,
-        allergies, previous_surgeries, current_medications, known_conditions, smoking, alcohol_use,
-        functional_capacity, cardiovascular_symptoms, respiratory_symptoms, dental_status, exams,
-        anesthesia_problems, observations, ip_address, user_agent
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    $stmt->execute([
-        $patientId,
-        $surgeryDate,
-        $field('surgeonName', 180) ?: null,
-        $field('hospital', 180) ?: null,
-        $procedureName,
-        $field('anesthesiaType', 160) ?: null,
-        $field('allergies') ?: null,
-        $field('previousSurgeries') ?: null,
-        $field('currentMedications') ?: null,
-        $field('knownConditions') ?: null,
-        $field('smoking') ?: null,
-        $field('alcoholUse') ?: null,
-        $field('functionalCapacity') ?: null,
-        $field('cardiovascularSymptoms') ?: null,
-        $field('respiratorySymptoms') ?: null,
-        $field('dentalStatus') ?: null,
-        $field('exams', 5000) ?: null,
-        $field('anesthesiaProblems') ?: null,
-        $field('observations') ?: null,
-        $_SERVER['REMOTE_ADDR'] ?? null,
-        mb_substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 255),
-    ]);
-    $assessmentId = (int)db()->lastInsertId();
+        $GLOBALS['alm_error_stage'] = 'pre_assessment_insert_assessment';
+        $stmt = db()->prepare("INSERT INTO pre_anesthetic_assessments (
+            patient_id, surgery_date, surgeon_name, hospital, procedure_name, anesthesia_type,
+            allergies, previous_surgeries, current_medications, known_conditions, smoking, alcohol_use,
+            functional_capacity, cardiovascular_symptoms, respiratory_symptoms, dental_status, exams,
+            anesthesia_problems, observations, ip_address, user_agent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        $stmt->execute([
+            $patientId,
+            $surgeryDate,
+            $field('surgeonName', 180) ?: null,
+            $field('hospital', 180) ?: null,
+            $procedureName,
+            $field('anesthesiaType', 160) ?: null,
+            $field('allergies') ?: null,
+            $field('previousSurgeries') ?: null,
+            $field('currentMedications') ?: null,
+            $field('knownConditions') ?: null,
+            $field('smoking') ?: null,
+            $field('alcoholUse') ?: null,
+            $field('functionalCapacity') ?: null,
+            $field('cardiovascularSymptoms') ?: null,
+            $field('respiratorySymptoms') ?: null,
+            $field('dentalStatus') ?: null,
+            $field('exams', 5000) ?: null,
+            $field('anesthesiaProblems') ?: null,
+            $field('observations') ?: null,
+            $_SERVER['REMOTE_ADDR'] ?? null,
+            mb_substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 255),
+        ]);
+        $assessmentId = (int)db()->lastInsertId();
+        $link = db()->prepare('INSERT INTO patient_portal_assessments
+            (assessment_id, account_id, request_id, patient_name, birth_date, whatsapp, email, address, city)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $link->execute([$assessmentId, $account['id'], $requestId, $patientName, $birthDate, $whatsapp, $email, $address, $field('city', 120) ?: null]);
+        db()->commit();
+    } catch (Throwable $exception) {
+        db()->rollBack();
+        if ($exception instanceof PDOException && (int)($exception->errorInfo[1] ?? 0) === 1062) {
+            $previousId = previousPatientAssessment($account['id'], $requestId);
+            if ($previousId !== null) confirmPatientAssessment($previousId);
+        }
+        throw $exception;
+    }
 
     $aiReport = null;
     $reportStatus = 'pending';
     $apiKey = trim((string)($config['openai']['api_key'] ?? ''));
     if ($apiKey !== '' && !str_starts_with($apiKey, 'COLOQUE_') && function_exists('curl_init')) {
         $GLOBALS['alm_error_stage'] = 'pre_assessment_openai';
-        $birthDateObject = new DateTimeImmutable($birthDate);
-        $age = $birthDateObject->diff(new DateTimeImmutable('today'))->y;
+        $age = $parsedBirthDate->diff(new DateTimeImmutable('today'))->y;
         $reportData = [
-            'patientName' => $patientName,
             'age' => $age,
             'surgeonName' => $field('surgeonName', 180),
             'procedureName' => $procedureName,
@@ -1001,6 +1049,7 @@ PROMPT;
         $model = trim((string)($config['openai']['model'] ?? 'gpt-5')) ?: 'gpt-5';
         $requestBody = [
             'model' => $model,
+            'store' => false,
             'input' => [
                 ['role' => 'system', 'content' => [['type' => 'input_text', 'text' => $reportPrompt]]],
                 ['role' => 'user', 'content' => [['type' => 'input_text', 'text' => 'Dados relatados pelo paciente para minuta de APA: ' . json_encode($reportData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]]],
@@ -1045,29 +1094,15 @@ PROMPT;
     $notificationEmail = $config['app']['notification_email'] ?? 'contato@alm-anestesia.com';
     $mailFromEmail = filter_var($config['app']['mail_from_email'] ?? '', FILTER_VALIDATE_EMAIL) ? $config['app']['mail_from_email'] : $notificationEmail;
     $mailFromName = trim((string)($config['app']['mail_from_name'] ?? 'ALM Anestesia')) ?: 'ALM Anestesia';
-    $replyTo = filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : $notificationEmail;
-    $emailBody = "Nova pré-avaliação recebida pelo site ALM.\n\n"
-        . "Paciente ID: {$patientId}\n"
-        . "Avaliação ID: {$assessmentId}\n"
-        . "Paciente: {$patientName}\n"
-        . "CPF: {$cpfDigits}\n"
-        . "Nascimento: {$birthDate}\n"
-        . "WhatsApp: {$whatsapp}\n"
-        . "E-mail: {$email}\n"
-        . "Endereço: {$address}\n"
-        . "Procedimento: {$procedureName}\n"
-        . "Cirurgião: " . ($field('surgeonName', 180) ?: 'Não informado') . "\n"
-        . "Hospital: " . ($field('hospital', 180) ?: 'Não informado') . "\n"
-        . "Status do relatório OpenAI: {$reportStatus}\n\n"
-        . "RELATÓRIO / MINUTA PARA REVISÃO MÉDICA FINAL\n\n"
-        . ($aiReport ?: 'Relatório não gerado automaticamente. Revisar dados salvos no banco.');
+    $emailBody = "Nova pré-avaliação recebida no portal da ALM. APA #{$assessmentId}.\n\n"
+        . 'Acesse o painel da equipe: ' . siteUrl('/admin');
     $GLOBALS['alm_error_stage'] = 'pre_assessment_email_notice';
     try {
         @mail(
             $notificationEmail,
             'APA aguardando avaliação médica final - ALM',
             $emailBody,
-            "From: {$mailFromName} <{$mailFromEmail}>\r\nReply-To: {$replyTo}\r\nContent-Type: text/plain; charset=UTF-8"
+            "From: {$mailFromName} <{$mailFromEmail}>\r\nContent-Type: text/plain; charset=UTF-8"
         );
     } catch (Throwable $exception) {
         error_log('Pre-assessment email notification failed: ' . $exception->getMessage());
@@ -1088,13 +1123,7 @@ PROMPT;
     }
 
     $GLOBALS['alm_error_stage'] = null;
-    respond(['data' => [
-        'id' => $assessmentId,
-        'patientId' => $patientId,
-        'assessmentId' => $assessmentId,
-        'reportStatus' => $reportStatus,
-        'reviewPath' => '/apa-aguardando-avaliacao-medico-final',
-    ]]);
+    confirmPatientAssessment($assessmentId);
 }
 if ($method === 'GET' && $path === '/posts') {
     $requestedLimit = (int)($_GET['limit'] ?? $_GET['per_page'] ?? 12);
