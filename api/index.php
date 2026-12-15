@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-const ALM_API_VERSION = 'patient-portal-v2';
+const ALM_API_VERSION = 'patient-portal-v3';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -8,6 +8,8 @@ $path = preg_replace('#^/api(?=/|$)#', '', $path) ?: '/';
 $isPortalRequest = str_starts_with($path, '/portal/') || $path === '/pre-assessment';
 require __DIR__ . '/config/bootstrap.php';
 require __DIR__ . '/config/patient-portal.php';
+require __DIR__ . '/config/audit.php';
+require __DIR__ . '/config/staff-access.php';
 if ($method === 'OPTIONS') { http_response_code(204); exit; }
 if ($method === 'GET' && $path === '/health') respond(['status' => 'ok', 'app' => 'alm-api', 'version' => ALM_API_VERSION]);
 function ensurePreAssessmentStorage(): void {
@@ -612,6 +614,18 @@ if ($method === 'GET' && preg_match('#^/admin/pre-assessments/([1-9][0-9]*)/file
     downloadPatientAssessmentFile((int)$matches[1], (int)$matches[2]);
 }
 
+if ($method === 'POST' && $path === '/admin/activate') {
+    activateStaffAccount();
+}
+
+if ($method === 'GET' && $path === '/admin/audit') {
+    listAuditEvents();
+}
+
+if ($method === 'GET' && preg_match('#^/admin/audit/consultations/([1-9][0-9]*)$#', $path, $matches)) {
+    viewAuditedMedicationConsultation((int)$matches[1]);
+}
+
 if ($method === 'POST' && $path === '/admin/setup') {
     global $config;
     ensureAdminStorage();
@@ -636,11 +650,13 @@ if ($method === 'POST' && $path === '/admin/setup') {
 
     $stmt = db()->prepare('INSERT INTO admin_users (name,email,role,password_hash) VALUES (?,?,?,?)');
     $stmt->execute([$name, $email, 'admin', password_hash($password, PASSWORD_DEFAULT)]);
+    recordAuditEvent('staff_initial_admin_created', 'system', referenceId: (int)db()->lastInsertId());
     respond(['data' => ['created' => true]]);
 }
 
 if ($method === 'POST' && $path === '/admin/login') {
     ensureAdminStorage();
+    enforcePortalRateLimit('staff-login-ip:' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 40, 900);
     $payload = json_decode(file_get_contents('php://input') ?: '[]', true);
     if (!is_array($payload)) respond(['error' => 'Dados inválidos'], 400);
 
@@ -651,15 +667,19 @@ if ($method === 'POST' && $path === '/admin/login') {
     $admin = $stmt->fetch();
 
     if (!$admin || !password_verify($password, $admin['password_hash'])) {
+        recordAuditEvent('staff_login', $admin ? 'staff' : 'anonymous', staff: $admin ?: null, outcome: 'error');
         respond(['error' => 'E-mail ou senha inválidos.'], 401);
     }
 
     session_regenerate_id(true);
     $_SESSION['admin_user'] = ['id' => (int)$admin['id'], 'name' => $admin['name'], 'email' => $admin['email'], 'role' => $admin['role'] ?? 'admin'];
+    recordAuditEvent('staff_login', 'staff', staff: $_SESSION['admin_user']);
     respond(['data' => $_SESSION['admin_user']]);
 }
 
 if ($method === 'POST' && $path === '/admin/logout') {
+    $staff = $_SESSION['admin_user'] ?? null;
+    if ($staff) recordAuditEvent('staff_logout', 'staff', staff: $staff);
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $params = session_get_cookie_params();
@@ -681,7 +701,7 @@ if ($method === 'GET' && $path === '/admin/users') {
 }
 
 if ($method === 'POST' && $path === '/admin/users') {
-    requireAdminRole();
+    $staff = requireAdminRole();
     ensureAdminStorage();
     $payload = json_decode(file_get_contents('php://input') ?: '[]', true);
     if (!is_array($payload)) respond(['error' => 'Dados inválidos'], 400);
@@ -708,6 +728,7 @@ if ($method === 'POST' && $path === '/admin/users') {
         throw $exception;
     }
 
+    recordAuditEvent('staff_account_created', 'staff', staff: $staff, referenceId: (int)db()->lastInsertId());
     respond(['data' => ['created' => true]]);
 }
 
@@ -729,7 +750,7 @@ if ($method === 'GET' && $path === '/admin/pre-assessments') {
 }
 
 if ($method === 'GET' && preg_match('#^/admin/pre-assessments/(\d+)$#', $path, $matches)) {
-    requireAdmin();
+    $staff = requireAdmin();
     ensurePatientPortalStorage();
     $stmt = db()->prepare("SELECT
         a.*, COALESCE(portal.patient_name,p.name) AS patient_name, p.cpf,
@@ -745,11 +766,12 @@ if ($method === 'GET' && preg_match('#^/admin/pre-assessments/(\d+)$#', $path, $
     $assessment = $stmt->fetch();
     if (!$assessment) respond(['error' => 'Avaliação não encontrada'], 404);
     $assessment['files'] = patientAssessmentFiles((int)$assessment['id']);
+    recordAuditEvent('staff_assessment_viewed', 'staff', staff: $staff, referenceId: (int)$assessment['id']);
     respond(['data' => $assessment]);
 }
 
 if ($method === 'POST' && preg_match('#^/admin/pre-assessments/(\d+)/mark-reviewed$#', $path, $matches)) {
-    requireAdmin();
+    $staff = requireAdmin();
     ensurePatientPortalStorage();
     $stmt = db()->prepare("SELECT a.id, a.patient_id, a.procedure_name, a.status, COALESCE(portal.whatsapp,p.whatsapp) AS whatsapp
         FROM pre_anesthetic_assessments a
@@ -763,6 +785,7 @@ if ($method === 'POST' && preg_match('#^/admin/pre-assessments/(\d+)/mark-review
 
     $updateStmt = db()->prepare("UPDATE pre_anesthetic_assessments SET status='reviewed' WHERE id=?");
     $updateStmt->execute([(int)$assessment['id']]);
+    recordAuditEvent('staff_assessment_reviewed', 'staff', staff: $staff, referenceId: (int)$assessment['id']);
     $accessUrl = createPatientAccessUrl((int)$assessment['patient_id'], (int)$assessment['id']);
 
     $message = "ALM Anestesia: sua pré-avaliação foi revisada pela equipe médica. Acesse o status por este link temporário: {$accessUrl}";
@@ -807,77 +830,97 @@ if ($method === 'GET' && $path === '/patient/status') {
 }
 
 if ($method === 'POST' && $path === '/medication-guidance') {
-    requireAdmin();
-    $payload = json_decode(file_get_contents('php://input') ?: '[]', true);
-    if (!is_array($payload)) {
-        respond(['error' => 'Dados inválidos'], 400);
+    $staff = requireAdmin();
+    $payload = patientJsonPayload(65536);
+    $fieldLimits = [
+        'procedureName' => 220,
+        'surgeryDate' => 10,
+        'anesthesiaType' => 160,
+        'medications' => 5000,
+        'conditions' => 2500,
+        'observations' => 2500,
+    ];
+    $caseData = [];
+    foreach ($fieldLimits as $field => $limit) {
+        $value = is_string($payload[$field] ?? null) ? trim($payload[$field]) : '';
+        if ($value === '' || mb_strlen($value) > $limit) {
+            recordAuditEvent('staff_medication_rejected', 'staff', staff: $staff, outcome: 'error');
+            respond(['error' => 'Preencha todos os campos da consulta de acordo com os limites do formulário.'], 422);
+        }
+        $caseData[$field] = $value;
     }
 
-    $field = static fn (string $key, int $max = 2500): string => trim(mb_substr((string)($payload[$key] ?? ''), 0, $max));
-    $medications = $field('medications', 5000);
-    $professionalConsent = (bool)($payload['professionalConsent'] ?? false);
-
-    if ($medications === '' || !$professionalConsent) {
-        respond(['error' => 'Informe os medicamentos em uso e confirme a revisão profissional obrigatória.'], 422);
+    $date = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $caseData['surgeryDate'])
+        ? DateTimeImmutable::createFromFormat('!Y-m-d', $caseData['surgeryDate'])
+        : false;
+    $medicationLines = splitMedicationLines($caseData['medications']);
+    if (!$date || $date->format('Y-m-d') !== $caseData['surgeryDate'] || !$medicationLines || ($payload['professionalConsent'] ?? null) !== true) {
+        recordAuditEvent('staff_medication_rejected', 'staff', staff: $staff, outcome: 'error');
+        respond(['error' => 'Informe uma data válida, a lista de medicamentos e confirme a revisão profissional.'], 422);
     }
 
     $configuredAccessCode = trim((string)($config['app']['medication_access_code'] ?? ''));
-    if ($configuredAccessCode !== '' && !hash_equals($configuredAccessCode, $field('accessCode', 120))) {
+    $accessCode = is_string($payload['accessCode'] ?? null) ? trim($payload['accessCode']) : '';
+    if ($configuredAccessCode !== '' && !hash_equals($configuredAccessCode, $accessCode)) {
+        recordAuditEvent('staff_medication_rejected', 'staff', staff: $staff, outcome: 'error');
         respond(['error' => 'Código de acesso inválido.'], 403);
     }
 
-    $caseData = [
-        'medications' => $medications,
-        'procedureName' => $field('procedureName', 220),
-        'surgeryDate' => $field('surgeryDate', 20),
-        'anesthesiaType' => $field('anesthesiaType', 160),
-        'conditions' => $field('conditions', 2500),
-        'observations' => $field('observations', 2500),
-    ];
+    $consultationId = startMedicationConsultation($staff, [...$caseData, 'professionalConsent' => true]);
+    session_write_close();
+    try {
+        $contextText = implode(' ', [
+            $caseData['procedureName'],
+            $caseData['anesthesiaType'],
+            $caseData['conditions'],
+            $caseData['observations'],
+        ]);
+        $rules = loadMedicationGuidanceRules();
+        $items = [];
+        $unknownLines = [];
+        $uncachedUnknownLines = [];
 
-    $contextText = implode(' ', [
-        $caseData['procedureName'],
-        $caseData['anesthesiaType'],
-        $caseData['conditions'],
-        $caseData['observations'],
-    ]);
-    $rules = loadMedicationGuidanceRules();
-    $items = [];
-    $unknownLines = [];
-    $uncachedUnknownLines = [];
+        foreach ($medicationLines as $medicationLine) {
+            $rule = findMedicationRule($medicationLine, $contextText, $rules);
+            if ($rule) {
+                $item = medicationItemFromRule($medicationLine, $rule);
+                $items[] = $item;
+                saveMedicationGuidanceCache($medicationLine, $contextText, $item);
+                continue;
+            }
 
-    foreach (splitMedicationLines($medications) as $medicationLine) {
-        $rule = findMedicationRule($medicationLine, $contextText, $rules);
-        if ($rule) {
-            $item = medicationItemFromRule($medicationLine, $rule);
-            $items[] = $item;
-            saveMedicationGuidanceCache($medicationLine, $contextText, $item);
-            continue;
+            $unknownLines[] = $medicationLine;
+            $cachedItem = findMedicationGuidanceCache($medicationLine, $contextText);
+            if ($cachedItem) {
+                $items[] = $cachedItem;
+            } else {
+                $uncachedUnknownLines[] = $medicationLine;
+            }
         }
 
-        $unknownLines[] = $medicationLine;
-        $cachedItem = findMedicationGuidanceCache($medicationLine, $contextText);
-        if ($cachedItem) {
-            $items[] = $cachedItem;
-        } else {
-            $uncachedUnknownLines[] = $medicationLine;
+        $usedAi = false;
+        $aiError = null;
+        if ($uncachedUnknownLines) {
+            $aiGuidance = requestAiMedicationGuidance($caseData, $uncachedUnknownLines);
+            $usedAi = count(array_filter($aiGuidance['items'], static fn (array $item): bool => ($item['sourceType'] ?? '') === 'ai')) > 0;
+            $aiError = $aiGuidance['error'] ?? null;
+            foreach ($aiGuidance['items'] as $index => $item) {
+                $medicationLine = $uncachedUnknownLines[$index] ?? (string)($item['name'] ?? '');
+                saveMedicationGuidanceCache($medicationLine, $contextText, $item);
+            }
+            $items = array_merge($items, $aiGuidance['items']);
         }
+        $result = buildMedicationGuidanceResponse($items, $unknownLines, $usedAi, $aiError);
+        finishMedicationConsultation($consultationId, $result);
+    } catch (Throwable $exception) {
+        try {
+            finishMedicationConsultation($consultationId, null);
+        } catch (Throwable) {
+            error_log('Falha ao encerrar a consulta de medicamentos na auditoria.');
+        }
+        throw $exception;
     }
-
-    $usedAi = false;
-    $aiError = null;
-    if ($uncachedUnknownLines) {
-        $aiGuidance = requestAiMedicationGuidance($caseData, $uncachedUnknownLines);
-        $usedAi = count(array_filter($aiGuidance['items'], static fn (array $item): bool => ($item['sourceType'] ?? '') === 'ai')) > 0;
-        $aiError = $aiGuidance['error'] ?? null;
-        foreach ($aiGuidance['items'] as $index => $item) {
-            $medicationLine = $uncachedUnknownLines[$index] ?? (string)($item['name'] ?? '');
-            saveMedicationGuidanceCache($medicationLine, $contextText, $item);
-        }
-        $items = array_merge($items, $aiGuidance['items']);
-    }
-
-    respond(['data' => buildMedicationGuidanceResponse($items, $unknownLines, $usedAi, $aiError)]);
+    respond(['data' => $result]);
 }
 if ($method === 'POST' && $path === '/pre-assessment') {
     $account = requirePatientAccount();
@@ -999,6 +1042,7 @@ if ($method === 'POST' && $path === '/pre-assessment') {
         throw $exception;
     }
 
+    recordAuditEvent('patient_assessment_submitted', 'patient', $account['id'], referenceId: $assessmentId);
     $aiReport = null;
     $reportStatus = 'pending';
     $apiKey = trim((string)($config['openai']['api_key'] ?? ''));

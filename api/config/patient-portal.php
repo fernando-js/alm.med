@@ -122,8 +122,10 @@ function requirePatientCsrf(): void {
     }
 }
 
-function patientJsonPayload(): array {
-    $data = json_decode(file_get_contents('php://input', false, null, 0, 16384) ?: '', true);
+function patientJsonPayload(int $maxBytes = 16384): array {
+    $raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1) ?: '';
+    if (strlen($raw) > $maxBytes) respond(['error' => 'O formulário ultrapassou o tamanho permitido.'], 413);
+    $data = json_decode($raw, true);
     if (!is_array($data)) respond(['error' => 'Dados inválidos.'], 400);
     return $data;
 }
@@ -168,7 +170,7 @@ function sendPatientAccountToken(array $account, string $purpose): void {
     error_log('Não foi possível enviar o e-mail do portal do paciente.');
 }
 
-function redeemPatientAccountToken(string $token, string $purpose, string $password, string $name): void {
+function redeemPatientAccountToken(string $token, string $purpose, string $password, string $name): int {
     if (!preg_match('/^[a-f0-9]{64}$/D', $token)) {
         respond(['error' => 'Link inválido ou expirado. Solicite um novo e-mail.'], 422);
     }
@@ -211,6 +213,7 @@ function redeemPatientAccountToken(string $token, string $purpose, string $passw
         $pdo->rollBack();
         throw $exception;
     }
+    return (int)$accountId;
 }
 
 function handlePatientAuth(string $action): never {
@@ -219,6 +222,8 @@ function handlePatientAuth(string $action): never {
     $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
 
     if ($action === 'logout') {
+        $accountId = (int)($_SESSION['patient_account']['id'] ?? 0);
+        if ($accountId) recordAuditEvent('patient_logout', 'patient', $accountId);
         $_SESSION = [];
         session_regenerate_id(true);
         respond(['data' => ['user' => null, 'csrfToken' => patientCsrfToken()]]);
@@ -235,7 +240,8 @@ function handlePatientAuth(string $action): never {
             respond(['error' => 'Informe seu nome.'], 422);
         }
         $token = is_string($payload['token'] ?? null) ? $payload['token'] : '';
-        redeemPatientAccountToken($token, $action, $password, $name);
+        $accountId = redeemPatientAccountToken($token, $action, $password, $name);
+        recordAuditEvent($action === 'verify' ? 'patient_account_verified' : 'patient_password_reset', 'patient', $accountId);
         respond(['data' => ['updated' => true]]);
     }
 
@@ -248,7 +254,10 @@ function handlePatientAuth(string $action): never {
     if ($action === 'login') {
         $hash = $account['password_hash'] ?? '$2y$12$7fCf9CzKLqmiFYVrtBfIS.MUlkbdMkzjPmvx8H8McoCShboH2.lQi';
         $valid = strlen($password) <= 72 && !str_contains($password, "\0") && password_verify($password, $hash);
-        if (!$valid || !$account) respond(['error' => 'E-mail ou senha inválidos.'], 401);
+        if (!$valid || !$account) {
+            recordAuditEvent('patient_login', $account ? 'patient' : 'anonymous', isset($account['id']) ? (int)$account['id'] : null, outcome: 'error');
+            respond(['error' => 'E-mail ou senha inválidos.'], 401);
+        }
         if (!$account['verified_at']) respond(['error' => 'Confirme seu e-mail antes de entrar.'], 403);
 
         session_regenerate_id(true);
@@ -257,6 +266,7 @@ function handlePatientAuth(string $action): never {
             'id' => (int)$account['id'], 'version' => (int)$account['session_version'],
             'last_seen' => time(), 'signed_in_at' => time(),
         ];
+        recordAuditEvent('patient_login', 'patient', (int)$account['id']);
         respond(['data' => [
             'user' => ['id' => (int)$account['id'], 'name' => $account['name'], 'email' => $account['email']],
             'csrfToken' => patientCsrfToken(),
@@ -269,6 +279,7 @@ function handlePatientAuth(string $action): never {
                 $insert = db()->prepare('INSERT INTO patient_accounts (name, email, password_hash) VALUES (?, ?, ?)');
                 $insert->execute(['', $email, password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT)]);
                 $account = ['id' => (int)db()->lastInsertId(), 'email' => $email, 'verified_at' => null];
+                recordAuditEvent('patient_account_created', 'patient', $account['id']);
             } catch (PDOException $exception) {
                 if ((int)($exception->errorInfo[1] ?? 0) !== 1062) throw $exception;
             }
@@ -397,6 +408,7 @@ function uploadPatientAssessmentFile(int $assessmentId, int $accountId): never {
         if ($destination !== null) unlink($destination);
         throw $exception;
     }
+    recordAuditEvent('patient_file_uploaded', 'patient', $accountId, referenceId: $assessmentId);
     respond(['data' => patientAssessmentFiles($assessmentId)], 201);
 }
 
@@ -417,6 +429,11 @@ function downloadPatientAssessmentFile(int $assessmentId, int $fileId, ?int $acc
     $path = patientFileDirectory() . '/' . $file['storage_key'];
     $stream = is_file($path) && !is_link($path) ? @fopen($path, 'rb') : false;
     if (!$stream) respond(['error' => 'Arquivo não encontrado.'], 404);
+    if ($accountId === null) {
+        recordAuditEvent('staff_file_downloaded', 'staff', staff: $_SESSION['admin_user'], referenceId: $assessmentId);
+    } else {
+        recordAuditEvent('patient_file_downloaded', 'patient', $accountId, referenceId: $assessmentId);
+    }
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     header('Cache-Control: no-store, private');
     header('Content-Type: application/octet-stream');

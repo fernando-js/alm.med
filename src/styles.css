@@ -326,3 +326,106 @@
     gap: clamp(12px, 1.5vw, 30px);
   }
 }
+
+.audit-toolbar,
+.audit-pagination {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.audit-toolbar label {
+  display: grid;
+  gap: 5px;
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.audit-toolbar select {
+  padding: 9px;
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid #cbdbe6;
+  background: white;
+}
+
+.audit-table-scroll {
+  margin-top: 24px;
+  overflow-x: auto;
+}
+
+.audit-table {
+  width: 100%;
+  min-width: 670px;
+  border-collapse: collapse;
+  font-size: 14px;
+  text-align: left;
+}
+
+.audit-table th {
+  color: var(--navy);
+  background: #f1f7fb;
+}
+
+.audit-table td,
+.audit-table th {
+  padding: 12px;
+  border-bottom: 1px solid #dceaf1;
+  vertical-align: top;
+}
+
+.audit-table small {
+  display: block;
+  color: var(--muted);
+}
+
+.audit-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--navy);
+  font: 700 14px var(--sans);
+  cursor: pointer;
+}
+
+.audit-pagination,
+.audit-detail {
+  margin-top: 20px;
+}
+
+.audit-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+  margin: 22px 0;
+}
+
+.audit-fields div {
+  border: 1px solid #dceaf1;
+  padding: 14px;
+}
+
+.audit-fields dt {
+  font-weight: 700;
+}
+
+.audit-fields dd {
+  color: var(--muted);
+  margin: 5px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.audit-medications {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.audit-medications p {
+  margin: 4px 0 10px;
+}

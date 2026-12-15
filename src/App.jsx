@@ -21,6 +21,7 @@ import {
 import Logo from './components/Logo';
 import { AssessmentFiles, PatientDashboard, PatientGate, PatientMedicationPage } from './components/PatientPortal';
 import { patientRequest } from './services/patientPortal';
+import { StaffActivationPage, StaffAuditPage } from './components/StaffAudit';
 import { regionalPages } from './data/regionalContent';
 import { fallbackArticles, navigationItems, platforms } from './data/siteContent';
 import { usePost } from './hooks/usePost';
@@ -788,11 +789,9 @@ function MedicationGuidancePage() {
       setStatus('success');
       setGuidance(payload.data);
       setMessage('Conferência gerada. Revise com o anestesiologista antes de orientar o paciente.');
-      trackEvent('medication_guidance_submit', { status: 'success' });
     } catch (error) {
       setStatus('error');
       setMessage(error.message);
-      trackEvent('medication_guidance_submit', { status: 'error' });
     }
   }
 
@@ -812,18 +811,18 @@ function MedicationGuidancePage() {
             <fieldset>
               <legend>Dados para conferência</legend>
               <label>Código da equipe, se configurado<input name="accessCode" type="password" value={form.accessCode} onChange={updateField} autoComplete="off" /></label>
-              <label>Procedimento<input name="procedureName" value={form.procedureName} onChange={updateField} placeholder="Ex.: colecistectomia, endoscopia..." /></label>
-              <label>Data prevista<input name="surgeryDate" type="date" value={form.surgeryDate} onChange={updateField} /></label>
-              <label>Tipo de anestesia previsto<input name="anesthesiaType" value={form.anesthesiaType} onChange={updateField} placeholder="Se souber" /></label>
-              <label>Medicamentos em uso<textarea name="medications" value={form.medications} onChange={updateField} required placeholder="Um por linha. Ex.: AAS infantil, rivaroxabana, losartana..." /></label>
-              <label>Condições relevantes<textarea name="conditions" value={form.conditions} onChange={updateField} placeholder="Ex.: stent, infarto, AVC, prevenção primária, FA, DRC, diabetes..." /></label>
-              <label>Observações<textarea name="observations" value={form.observations} onChange={updateField} placeholder="Dúvida específica, orientação já recebida, exames ou contexto institucional." /></label>
+              <label>Procedimento<input name="procedureName" required maxLength={220} value={form.procedureName} onChange={updateField} placeholder="Ex.: colecistectomia, endoscopia..." /></label>
+              <label>Data prevista<input name="surgeryDate" type="date" required value={form.surgeryDate} onChange={updateField} /></label>
+              <label>Tipo de anestesia previsto<input name="anesthesiaType" required maxLength={160} value={form.anesthesiaType} onChange={updateField} placeholder="Informe o tipo previsto ou a definir" /></label>
+              <label>Medicamentos em uso<textarea name="medications" maxLength={5000} value={form.medications} onChange={updateField} required placeholder="Um por linha. Ex.: AAS infantil, rivaroxabana, losartana..." /></label>
+              <label>Condições relevantes<textarea name="conditions" required maxLength={2500} value={form.conditions} onChange={updateField} placeholder="Informe as condições relevantes. Se não houver, escreva Nenhuma." /></label>
+              <label>Observações<textarea name="observations" required maxLength={2500} value={form.observations} onChange={updateField} placeholder="Descreva o contexto. Se não houver observações, escreva Nenhuma." /></label>
             </fieldset>
             <label className="form-consent">
               <input name="professionalConsent" type="checkbox" checked={form.professionalConsent} onChange={updateField} required />
               <span>Confirmo que não inseri CPF, número de prontuário ou identificadores desnecessários, e que a resposta será revisada por profissional habilitado antes de qualquer orientação ao paciente.</span>
             </label>
-            {message ? <p className={`form-message form-message--${status}`}>{message}</p> : null}
+            {message ? <p className={`form-message form-message--${status}`} role={status === 'error' ? 'alert' : 'status'}>{message}</p> : null}
             <button className="button" type="submit" disabled={status === 'submitting'}>
               {status === 'submitting' ? 'Conferindo...' : 'Conferir medicamentos'} <ArrowRight size={17} aria-hidden="true" />
             </button>
@@ -1187,6 +1186,7 @@ function AdminPage() {
           </div>
           <div className="admin-topbar__actions">
             <a className="button button--outline" href="/medicamentos"><Pill size={16} aria-hidden="true" /> Medicamentos</a>
+            {user.role === 'admin' ? <a className="button button--outline" href="/admin/auditoria"><ListChecks size={16} aria-hidden="true" /> Auditoria</a> : null}
             <button className="admin-icon-button" type="button" onClick={loadAssessments} aria-label="Atualizar avaliações">
               <RefreshCw size={18} aria-hidden="true" />
             </button>
@@ -1629,22 +1629,26 @@ export default function App() {
   const isApaWaitingPage = pathname === '/apa-aguardando-avaliacao-medico-final';
   const isMedicationPage = pathname === '/medicamentos';
   const isAdminPage = pathname === '/admin';
+  const isStaffAuditPage = pathname === '/admin/auditoria';
+  const isStaffActivationPage = pathname === '/admin/ativar';
   const isPatientAccessPage = pathname === '/paciente/acesso';
   const isPatientPortal = pathname === '/paciente';
   const isPatientMedicationPage = pathname === '/paciente/medicamentos';
   const accountAction = new URLSearchParams(window.location.search).get('acao');
-  const isPrivatePage = isPatientPortal || isPatientMedicationPage || isPatientAccessPage || isPreAssessmentPage || isAdminPage || isMedicationPage;
+  const isPrivatePage = isPatientPortal || isPatientMedicationPage || isPatientAccessPage || isPreAssessmentPage || isAdminPage || isMedicationPage || isStaffAuditPage || isStaffActivationPage;
 
   useEffect(() => {
     if (isPatientPortal) document.title = 'Área do paciente | ALM Anestesia';
     if (isPatientMedicationPage) document.title = 'IA para dúvidas sobre medicamentos | ALM Anestesia';
+    if (isStaffAuditPage) document.title = 'Auditoria | ALM Anestesia';
+    if (isStaffActivationPage) document.title = 'Primeiro acesso da equipe | ALM Anestesia';
     if (!isPrivatePage) return;
     const robots = document.createElement('meta');
     robots.name = 'robots';
     robots.content = 'noindex';
     document.head.append(robots);
     return () => robots.remove();
-  }, [isPrivatePage, isPatientPortal, isPatientMedicationPage]);
+  }, [isPrivatePage, isPatientPortal, isPatientMedicationPage, isStaffAuditPage, isStaffActivationPage]);
   const isEmailDomainPage = isEmailDomain || pathname === '/email-alm-anestesia';
 
   return (
@@ -1672,6 +1676,10 @@ export default function App() {
         <ApaWaitingPage />
       ) : isMedicationPage ? (
         <StaffMedicationGate />
+      ) : isStaffAuditPage ? (
+        <StaffAuditPage />
+      ) : isStaffActivationPage ? (
+        <StaffActivationPage />
       ) : isAdminPage ? (
         <AdminPage />
       ) : isPatientAccessPage ? (
