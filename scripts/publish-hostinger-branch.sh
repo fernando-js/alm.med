@@ -42,14 +42,15 @@ cp "$ROOT_DIR/dist/robots.txt" "$WORKTREE_DIR/robots.txt"
 cp "$ROOT_DIR/dist/sitemap.xml" "$WORKTREE_DIR/sitemap.xml"
 cp -R "$ROOT_DIR/dist/assets" "$WORKTREE_DIR/assets"
 
-mkdir -p "$WORKTREE_DIR/api/config"
+mkdir -p "$WORKTREE_DIR/api/config/portal"
 mkdir -p "$WORKTREE_DIR/api/data"
 cp "$ROOT_DIR/api/.htaccess" "$WORKTREE_DIR/api/.htaccess"
 cp "$ROOT_DIR/api/index.php" "$WORKTREE_DIR/api/index.php"
 cp "$ROOT_DIR/api/config/bootstrap.php" "$WORKTREE_DIR/api/config/bootstrap.php"
-cp "$ROOT_DIR/api/config/patient-portal.php" "$ROOT_DIR/api/config/patient-guidance.php" "$ROOT_DIR/api/config/audit.php" "$ROOT_DIR/api/config/staff-access.php" "$WORKTREE_DIR/api/config/"
+cp "$ROOT_DIR/api/config/portal/accounts.php" "$ROOT_DIR/api/config/portal/medication-guidance.php" "$WORKTREE_DIR/api/config/portal/"
+cp "$ROOT_DIR/api/config/audit.php" "$ROOT_DIR/api/config/staff-access.php" "$WORKTREE_DIR/api/config/"
 cp "$ROOT_DIR/api/config/config.example.php" "$WORKTREE_DIR/api/config/config.example.php"
-cp "$ROOT_DIR/api/data/medication_guidance_rules.php" "$WORKTREE_DIR/api/data/medication_guidance_rules.php"
+cp "$ROOT_DIR/api/data/clinical-medication-rules.php" "$WORKTREE_DIR/api/data/clinical-medication-rules.php"
 
 cat > "$WORKTREE_DIR/README.md" <<'DEPLOY_README'
 # ALM Anestesia - Deploy

@@ -57,7 +57,7 @@ Configuração inicial:
 8. O painel `/admin` exige login e mostra pacientes, avaliações, minutas geradas pela OpenAI e usuários da equipe e arquivos anexados à APA. Apenas perfil `admin` cria novos usuários; perfil `secretaria` revisa a lista de avaliações.
 9. Para avisos por WhatsApp via UAZAPI, configure `whatsapp.enabled`, `whatsapp.base_url`, `whatsapp.token` e `whatsapp.team_numbers` no `alm-config/config.php`. As mensagens automáticas não incluem CPF, medicamentos, endereço ou laudo.
 10. Quando a equipe clicar em `Revisado e avisar`, o sistema marca a avaliação como revisada e envia ao paciente um link temporário de status em `/paciente/acesso`, sem exibir dados clínicos.
-11. A tabela inicial de medicamentos é semeada por `api/data/medication_guidance_rules.php` e atualizada automaticamente no banco quando o endpoint é usado. Resultados gerados por IA ou já avaliados também ficam em `medication_guidance_cache` para evitar nova chamada em pesquisa semelhante. Revise e adapte essa base ao protocolo institucional antes de usar como orientação operacional.
+11. A tabela inicial de medicamentos é semeada por `api/data/clinical-medication-rules.php` e atualizada automaticamente no banco quando o endpoint é usado. Resultados gerados por IA ou já avaliados também ficam em `medication_guidance_cache` para evitar nova chamada em pesquisa semelhante. Revise e adapte essa base ao protocolo institucional antes de usar como orientação operacional.
 12. A conferência de medicamentos e a minuta de APA são apoio à triagem: não substituem avaliação médica, protocolo institucional ou orientação individualizada do anestesiologista/cirurgião/médico prescritor.
 13. Não versionar nem compartilhar `config.php`.
 

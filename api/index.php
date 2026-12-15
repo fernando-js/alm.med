@@ -7,7 +7,7 @@ $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $path = preg_replace('#^/api(?=/|$)#', '', $path) ?: '/';
 $isPortalRequest = str_starts_with($path, '/portal/') || $path === '/pre-assessment';
 require __DIR__ . '/config/bootstrap.php';
-require __DIR__ . '/config/patient-portal.php';
+require __DIR__ . '/config/portal/accounts.php';
 require __DIR__ . '/config/audit.php';
 require __DIR__ . '/config/staff-access.php';
 if ($method === 'OPTIONS') { http_response_code(204); exit; }
@@ -92,7 +92,7 @@ function ensureAdminStorage(): void {
 }
 
 function medicationGuidanceRuleSeeds(): array {
-    $file = __DIR__ . '/data/medication_guidance_rules.php';
+    $file = __DIR__ . '/data/clinical-medication-rules.php';
     if (!is_file($file)) return [];
 
     $rules = require $file;
@@ -604,7 +604,7 @@ if (preg_match('#^/portal/assessments/([1-9][0-9]*)/files(?:/([1-9][0-9]*))?$#',
 if ($method === 'POST' && $path === '/portal/medication-guidance') {
     $account = requirePatientAccount();
     requirePatientCsrf();
-    require __DIR__ . '/config/patient-guidance.php';
+    require __DIR__ . '/config/portal/medication-guidance.php';
     consultPatientMedicationAi($account['id']);
 }
 
