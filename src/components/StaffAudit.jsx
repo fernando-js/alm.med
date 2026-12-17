@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, ClipboardList, ShieldCheck } from 'lucide-react';
+import SignedInProfile from './SignedInProfile';
 import { patientRequest } from '../services/patientPortal';
 
 const activityLabels = {
@@ -51,6 +52,15 @@ function consultationStatus(value) {
 
 function formatAuditDate(value) {
   return auditDate.format(new Date(value.replace(' ', 'T') + 'Z'));
+}
+
+function AuditNavigation({ page }) {
+  return (
+    <nav className="audit-navigation" aria-label="Seções da auditoria">
+      <a href="/admin/auditoria" aria-current={page === 'activity' ? 'page' : undefined}>Histórico de atividades</a>
+      <a href="/admin/auditoria/medicamentos" aria-current={page === 'medications' ? 'page' : undefined}>Medicamentos pesquisados</a>
+    </nav>
+  );
 }
 
 function ConsultationDetails({ id }) {
@@ -122,7 +132,7 @@ export function StaffAuditPage() {
   }, [scope, cursor]);
 
   function changePage(history) {
-    setState({ status: 'loading' });
+    setState((current) => ({ status: 'loading', user: current.user }));
     setSelected(null);
     setCursorHistory(history);
   }
@@ -135,8 +145,10 @@ export function StaffAuditPage() {
           <div>
             <h1>Auditoria</h1>
             <p>Acompanhe as atividades do portal e as conferências de medicamentos da equipe.</p>
+            {state.user ? <SignedInProfile user={state.user} /> : null}
           </div>
         </header>
+        {state.user ? <AuditNavigation page="activity" /> : null}
         {state.status === 'error' ? (
           <>
             <p className="form-message form-message--error" role="alert">{state.error.message}</p>
@@ -191,6 +203,88 @@ export function StaffAuditPage() {
           </section>
         )}
         {selected ? <ConsultationDetails key={selected} id={selected} /> : null}
+      </div>
+    </main>
+  );
+}
+
+export function MedicationSearchesPage() {
+  const [request, setRequest] = useState({ q: '', cursors: [''] });
+  const [state, setState] = useState({ status: 'loading' });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ q: request.q, after: request.cursors.at(-1) });
+    patientRequest(`/admin/audit/medications?${query}`, { signal: controller.signal })
+      .then((data) => setState({ status: 'ready', ...data }))
+      .catch((error) => { if (error.name !== 'AbortError') setState({ status: 'error', error }); });
+    return () => controller.abort();
+  }, [request]);
+
+  function load(next) {
+    setState((current) => ({ status: 'loading', user: current.user }));
+    setRequest(next);
+  }
+
+  function search(event) {
+    event.preventDefault();
+    const q = new FormData(event.currentTarget).get('q').trim();
+    load({ q, cursors: [''] });
+  }
+
+  return (
+    <main className="portal">
+      <div className="container portal-shell">
+        <a className="portal-back" href="/admin"><ArrowLeft size={17} aria-hidden="true" /> Painel da equipe</a>
+        <header className="portal-heading">
+          <div>
+            <h1>Medicamentos pesquisados</h1>
+            {state.user ? <SignedInProfile user={state.user} /> : null}
+          </div>
+        </header>
+        {state.status === 'error' ? (
+          <>
+            <p className="form-message form-message--error" role="alert">{state.error.message}</p>
+            {state.error.status === 401 ? <a className="button" href="/admin?perfil=admin">Entrar como administrador</a> : null}
+          </>
+        ) : (
+          <>
+            {state.user ? <AuditNavigation page="medications" /> : null}
+            <section className="portal-panel" aria-label="Consultas por medicamento">
+              <form className="admin-form audit-medication-search" onSubmit={search}>
+                <label>Nome do medicamento<input name="q" type="search" maxLength={220} defaultValue={request.q} /></label>
+                <button className="button" type="submit" disabled={state.status === 'loading'}>Buscar</button>
+              </form>
+              <p>A contagem começa com a ativação deste histórico.</p>
+              {state.status === 'loading' ? <p role="status">Carregando medicamentos…</p> : null}
+              {state.medications?.length === 0 ? <p>Nenhum medicamento encontrado.</p> : null}
+              {state.medications?.length ? (
+                <div className="audit-table-scroll" tabIndex={0} role="region" aria-label="Tabela de medicamentos pesquisados">
+                  <table className="audit-table">
+                    <thead><tr><th scope="col">Medicamento</th><th scope="col">Equipe</th><th scope="col">Pacientes</th><th scope="col">Total</th><th scope="col">Última consulta</th></tr></thead>
+                    <tbody>
+                      {state.medications.map((item) => (
+                        <tr key={item.medication_key}>
+                          <th scope="row">{item.name}</th>
+                          <td>{item.staff_count}</td>
+                          <td>{item.patient_count}</td>
+                          <td>{item.total_count}</td>
+                          <td>{formatAuditDate(item.last_searched_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+              {state.status === 'ready' && (request.cursors.length > 1 || state.next) ? (
+                <nav className="audit-pagination" aria-label="Páginas de medicamentos">
+                  <button className="button button--outline" type="button" disabled={request.cursors.length === 1} onClick={() => load({ ...request, cursors: request.cursors.slice(0, -1) })}>Anterior</button>
+                  <button className="button button--outline" type="button" disabled={!state.next} onClick={() => load({ ...request, cursors: [...request.cursors, state.next] })}>Próxima</button>
+                </nav>
+              ) : null}
+            </section>
+          </>
+        )}
       </div>
     </main>
   );

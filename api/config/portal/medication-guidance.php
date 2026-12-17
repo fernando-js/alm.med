@@ -84,6 +84,6 @@ function consultPatientMedicationAi(int $accountId): never {
         if (!$keys) $keys = ['confirmar_nome'];
         $result[] = ['name' => $name, 'questions' => array_values(array_map(static fn (string $key) => $questions[$key], $keys))];
     }
-    recordAuditEvent('patient_medication_consultation', 'patient', $accountId);
+    recordPatientMedicationConsultation($accountId, $entries);
     respond(['data' => $result]);
 }

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, ClipboardCheck, Download, FileText, LogOut, Pill, Upload } from 'lucide-react';
+import LoginProfiles from './LoginProfiles';
+import SignedInProfile from './SignedInProfile';
 import { patientRequest } from '../services/patientPortal';
 
 const authTitles = {
@@ -96,6 +98,7 @@ function PatientAuth({ session, onLogin, initialMode, token }) {
       </div>
 
       <div className="portal-panel portal-auth__panel">
+        {!isEmailLink ? <LoginProfiles selected="patient" /> : null}
         {['login', 'register'].includes(mode) ? (
           <div className="portal-switch" aria-label="Acesso à conta">
             <button type="button" aria-pressed={mode === 'login'} onClick={() => changeMode('login')} disabled={busy}>Entrar</button>
@@ -326,7 +329,7 @@ export function PatientDashboard({ session, setSession }) {
         <header className="portal-heading">
           <div>
             <h1>Área do paciente</h1>
-            <p>Olá, {session.user.name}.</p>
+            <SignedInProfile user={session.user} role="patient" />
           </div>
           <button type="button" className="button button--outline" disabled={signingOut} onClick={logout}>
             <LogOut size={17} aria-hidden="true" /> Sair
@@ -407,6 +410,7 @@ export function PatientMedicationPage({ session, setSession }) {
           <div>
             <h1>IA para dúvidas sobre medicamentos</h1>
             <p>Prepare perguntas para conversar com a equipe na avaliação pré-anestésica.</p>
+            <SignedInProfile user={session.user} role="patient" />
           </div>
         </header>
         <div className="portal-workspace">

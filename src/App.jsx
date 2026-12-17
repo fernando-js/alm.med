@@ -19,9 +19,11 @@ import {
   X,
 } from 'lucide-react';
 import Logo from './components/Logo';
+import LoginProfiles from './components/LoginProfiles';
+import SignedInProfile from './components/SignedInProfile';
 import { AssessmentFiles, PatientDashboard, PatientGate, PatientMedicationPage } from './components/PatientPortal';
 import { patientRequest } from './services/patientPortal';
-import { StaffActivationPage, StaffAuditPage } from './components/StaffAudit';
+import { MedicationSearchesPage, StaffActivationPage, StaffAuditPage } from './components/StaffAudit';
 import { regionalPages } from './data/regionalContent';
 import { fallbackArticles, navigationItems, platforms } from './data/siteContent';
 import { usePost } from './hooks/usePost';
@@ -152,7 +154,7 @@ function Header() {
           ))}
           <a href="/blog" onClick={() => setOpen(false)}>Blog</a>
           <a href="/agendar" onClick={() => setOpen(false)}>Agendar</a>
-          <a href="/paciente" onClick={() => setOpen(false)}>Área do paciente</a>
+          <a href="/entrar" onClick={() => setOpen(false)}>Entrar</a>
           <a className="button button--nav" href="/agendar" onClick={() => setOpen(false)}>
             Agendar avaliação <ArrowRight size={16} aria-hidden="true" />
           </a>
@@ -613,6 +615,7 @@ function PreAssessmentPage({ session }) {
           <ArrowLink href="/paciente">Área do paciente</ArrowLink>
           <h1>APA Online</h1>
           <p>Essas informações ajudam a organizar o primeiro contato. O envio não substitui consulta médica, avaliação individualizada ou atendimento de urgência.</p>
+          <SignedInProfile user={session.user} role="patient" />
         </div>
       </section>
       <section className="section">
@@ -722,23 +725,23 @@ function ApaWaitingPage() {
 }
 
 function StaffMedicationGate() {
-  const [state, setState] = useState('loading');
+  const [state, setState] = useState({ loading: true });
 
   useEffect(() => {
     const controller = new AbortController();
     patientRequest('/admin/session', { signal: controller.signal })
-      .then((data) => setState(data.user ? 'authorized' : 'unauthorized'))
-      .catch((error) => { if (error.name !== 'AbortError') setState('error'); });
+      .then(({ user }) => setState({ user, loading: false }))
+      .catch((error) => { if (error.name !== 'AbortError') setState({ loading: false }); });
     return () => controller.abort();
   }, []);
 
-  if (state === 'authorized') return <MedicationGuidancePage />;
+  if (state.user) return <MedicationGuidancePage user={state.user} />;
 
   return (
     <main className="portal">
       <div className="container portal-shell">
         <h1>Conferência de medicamentos</h1>
-        {state === 'loading' ? <p role="status">Verificando acesso da equipe…</p> : (
+        {state.loading ? <p role="status">Verificando acesso da equipe…</p> : (
           <div className="portal-actions">
             <a className="button" href="/admin">Entrar no painel da equipe</a>
             <a className="button button--outline" href="/paciente/medicamentos">Consultar a IA como paciente</a>
@@ -749,7 +752,7 @@ function StaffMedicationGate() {
   );
 }
 
-function MedicationGuidancePage() {
+function MedicationGuidancePage({ user }) {
   const [form, setForm] = useState(emptyMedicationGuidanceForm);
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('');
@@ -803,6 +806,7 @@ function MedicationGuidancePage() {
           <span className="regional-hero__eyebrow">Apoio à equipe</span>
           <h1>Conferência de medicamentos antes da cirurgia</h1>
           <p>Use para retornar uma orientação objetiva: suspender por alguns dias, não suspender ou completar indicação clínica quando a conduta depende da doença de base.</p>
+          <SignedInProfile user={user} />
         </div>
       </section>
       <section className="section">
@@ -971,7 +975,7 @@ function PatientAccessPage() {
   );
 }
 
-function AdminPage() {
+function AdminPage({ loginProfile }) {
   const [user, setUser] = useState(null);
   const [mode, setMode] = useState('login');
   const [authForm, setAuthForm] = useState({
@@ -1146,8 +1150,8 @@ function AdminPage() {
         <section className="admin-login">
           <div className="admin-login__panel">
             <Logo />
-            <h1>Administração APA</h1>
-            <p>Acesso restrito para equipe ALM revisar pacientes, avaliações e minutas geradas.</p>
+            <h1>Acesso da equipe</h1>
+            <LoginProfiles selected={loginProfile} />
             <div className="admin-login__tabs">
               <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
                 <LogIn size={16} aria-hidden="true" /> Entrar
@@ -1182,7 +1186,7 @@ function AdminPage() {
         <header className="admin-topbar">
           <div>
             <h1>Pré-avaliações</h1>
-            <p>{user.name} • {user.email} • {user.role === 'admin' ? 'admin' : 'secretaria'}</p>
+            <SignedInProfile user={user} />
           </div>
           <div className="admin-topbar__actions">
             <a className="button button--outline" href="/medicamentos"><Pill size={16} aria-hidden="true" /> Medicamentos</a>
@@ -1630,17 +1634,21 @@ export default function App() {
   const isMedicationPage = pathname === '/medicamentos';
   const isAdminPage = pathname === '/admin';
   const isStaffAuditPage = pathname === '/admin/auditoria';
+  const isMedicationSearchesPage = pathname === '/admin/auditoria/medicamentos';
   const isStaffActivationPage = pathname === '/admin/ativar';
   const isPatientAccessPage = pathname === '/paciente/acesso';
-  const isPatientPortal = pathname === '/paciente';
+  const isPatientPortal = pathname === '/paciente' || pathname === '/entrar';
   const isPatientMedicationPage = pathname === '/paciente/medicamentos';
-  const accountAction = new URLSearchParams(window.location.search).get('acao');
-  const isPrivatePage = isPatientPortal || isPatientMedicationPage || isPatientAccessPage || isPreAssessmentPage || isAdminPage || isMedicationPage || isStaffAuditPage || isStaffActivationPage;
+  const parameters = new URLSearchParams(window.location.search);
+  const accountAction = parameters.get('acao');
+  const staffLoginProfile = parameters.get('perfil');
+  const isPrivatePage = isPatientPortal || isPatientMedicationPage || isPatientAccessPage || isPreAssessmentPage || isAdminPage || isMedicationPage || isStaffAuditPage || isMedicationSearchesPage || isStaffActivationPage;
 
   useEffect(() => {
     if (isPatientPortal) document.title = 'Área do paciente | ALM Anestesia';
     if (isPatientMedicationPage) document.title = 'IA para dúvidas sobre medicamentos | ALM Anestesia';
     if (isStaffAuditPage) document.title = 'Auditoria | ALM Anestesia';
+    if (isMedicationSearchesPage) document.title = 'Medicamentos pesquisados | ALM Anestesia';
     if (isStaffActivationPage) document.title = 'Primeiro acesso da equipe | ALM Anestesia';
     if (!isPrivatePage) return;
     const robots = document.createElement('meta');
@@ -1648,7 +1656,7 @@ export default function App() {
     robots.content = 'noindex';
     document.head.append(robots);
     return () => robots.remove();
-  }, [isPrivatePage, isPatientPortal, isPatientMedicationPage, isStaffAuditPage, isStaffActivationPage]);
+  }, [isPrivatePage, isPatientPortal, isPatientMedicationPage, isStaffAuditPage, isMedicationSearchesPage, isStaffActivationPage]);
   const isEmailDomainPage = isEmailDomain || pathname === '/email-alm-anestesia';
 
   return (
@@ -1678,10 +1686,12 @@ export default function App() {
         <StaffMedicationGate />
       ) : isStaffAuditPage ? (
         <StaffAuditPage />
+      ) : isMedicationSearchesPage ? (
+        <MedicationSearchesPage />
       ) : isStaffActivationPage ? (
         <StaffActivationPage />
       ) : isAdminPage ? (
-        <AdminPage />
+        <AdminPage loginProfile={staffLoginProfile} />
       ) : isPatientAccessPage ? (
         <PatientAccessPage />
       ) : regionalPage ? (

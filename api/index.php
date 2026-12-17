@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-const ALM_API_VERSION = 'patient-portal-v3';
+const ALM_API_VERSION = 'patient-portal-v4';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
@@ -622,6 +622,10 @@ if ($method === 'GET' && $path === '/admin/audit') {
     listAuditEvents();
 }
 
+if ($method === 'GET' && $path === '/admin/audit/medications') {
+    listAuditedMedicationSearches();
+}
+
 if ($method === 'GET' && preg_match('#^/admin/audit/consultations/([1-9][0-9]*)$#', $path, $matches)) {
     viewAuditedMedicationConsultation((int)$matches[1]);
 }
@@ -911,7 +915,7 @@ if ($method === 'POST' && $path === '/medication-guidance') {
             $items = array_merge($items, $aiGuidance['items']);
         }
         $result = buildMedicationGuidanceResponse($items, $unknownLines, $usedAi, $aiError);
-        finishMedicationConsultation($consultationId, $result);
+        finishMedicationConsultation($consultationId, $result, $medicationLines);
     } catch (Throwable $exception) {
         try {
             finishMedicationConsultation($consultationId, null);

@@ -429,3 +429,79 @@
 .audit-medications p {
   margin: 4px 0 10px;
 }
+
+.signed-in-profile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  max-width: 100%;
+  width: fit-content;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 1px solid #d2e1eb;
+  background: var(--white);
+  color: var(--ink);
+  font: 400 13px/1.4 var(--sans);
+}
+
+.signed-in-profile strong,
+.signed-in-profile__email {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.signed-in-profile__email {
+  color: var(--muted);
+}
+
+.signed-in-profile__role {
+  padding: 2px 7px;
+  background: #edf8f9;
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.login-profiles,
+.audit-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.login-profiles a,
+.audit-navigation a {
+  padding: 8px 11px;
+  border: 1px solid #d2e1eb;
+  color: var(--navy);
+  background: var(--white);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.login-profiles a[aria-current="page"],
+.audit-navigation a[aria-current="page"] {
+  border-color: var(--navy);
+  color: var(--white);
+  background: var(--navy);
+}
+
+.audit-navigation {
+  margin-bottom: 16px;
+}
+
+.audit-medication-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.audit-medication-search label {
+  width: min(100%, 320px);
+}
+
+.audit-table tbody th {
+  background: transparent;
+  overflow-wrap: anywhere;
+}
