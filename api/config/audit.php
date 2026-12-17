@@ -24,6 +24,14 @@ function ensureAuditStorage(): void {
         result_json MEDIUMTEXT NULL,
         FOREIGN KEY (audit_id) REFERENCES app_audit_events(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    db()->exec("CREATE TABLE IF NOT EXISTS audit_medication_searches (
+        medication_key VARCHAR(220) COLLATE utf8mb4_bin NOT NULL,
+        source ENUM('staff','patient') NOT NULL,
+        medication_name VARCHAR(220) NOT NULL,
+        search_count BIGINT UNSIGNED NOT NULL DEFAULT 1,
+        last_searched_at DATETIME NOT NULL,
+        PRIMARY KEY (medication_key, source)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     $ready = true;
 }
 
@@ -77,15 +85,55 @@ function startMedicationConsultation(array $staff, array $fields): int {
     }
 }
 
-function finishMedicationConsultation(int $id, ?array $result): void {
-    $stmt = db()->prepare("UPDATE app_audit_events a
-        INNER JOIN staff_medication_consultations c ON c.audit_id=a.id
-        SET a.outcome=?, c.result_json=? WHERE a.id=? AND a.outcome='pending'");
-    $stmt->execute([
-        $result === null ? 'error' : 'success',
-        $result === null ? null : json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
-        $id,
-    ]);
+function countMedicationSearches(string $source, array $names): void {
+    $namesByKey = [];
+    foreach ($names as $name) {
+        $name = trim(preg_replace('/\s+/u', ' ', $name) ?? '');
+        if ($name !== '') $namesByKey[mb_strtolower($name)] ??= $name;
+    }
+    ksort($namesByKey, SORT_STRING);
+
+    $stmt = db()->prepare('INSERT INTO audit_medication_searches
+        (medication_key, source, medication_name, last_searched_at)
+        VALUES (?, ?, ?, UTC_TIMESTAMP())
+        ON DUPLICATE KEY UPDATE search_count=search_count+1, last_searched_at=UTC_TIMESTAMP()');
+    foreach ($namesByKey as $key => $name) {
+        $stmt->execute([$key, $source, $name]);
+    }
+}
+
+function finishMedicationConsultation(int $id, ?array $result, array $names = []): void {
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare("UPDATE app_audit_events a
+            INNER JOIN staff_medication_consultations c ON c.audit_id=a.id
+            SET a.outcome=?, c.result_json=? WHERE a.id=? AND a.outcome='pending'");
+        $stmt->execute([
+            $result === null ? 'error' : 'success',
+            $result === null ? null : json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            $id,
+        ]);
+        if ($result !== null && $stmt->rowCount() > 0) countMedicationSearches('staff', $names);
+        $pdo->commit();
+    } catch (Throwable $exception) {
+        $pdo->rollBack();
+        throw $exception;
+    }
+}
+
+function recordPatientMedicationConsultation(int $accountId, array $names): void {
+    ensureAuditStorage();
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        insertAuditEvent('patient_medication_consultation', 'success', 'patient', $accountId);
+        countMedicationSearches('patient', $names);
+        $pdo->commit();
+    } catch (Throwable $exception) {
+        $pdo->rollBack();
+        throw $exception;
+    }
 }
 
 function requireAuditAdmin(): array {
@@ -100,7 +148,7 @@ function requireAuditAdmin(): array {
 }
 
 function listAuditEvents(): never {
-    requireAuditAdmin();
+    $user = requireAuditAdmin();
     ensureAuditStorage();
 
     $scope = $_GET['scope'] ?? 'all';
@@ -123,7 +171,31 @@ function listAuditEvents(): never {
     $events = $stmt->fetchAll();
     $more = count($events) > 50;
     if ($more) array_pop($events);
-    respond(['data' => ['events' => $events, 'next' => $more ? (string)end($events)['id'] : null]]);
+    respond(['data' => ['user' => $user, 'events' => $events, 'next' => $more ? (string)end($events)['id'] : null]]);
+}
+
+function listAuditedMedicationSearches(): never {
+    $user = requireAuditAdmin();
+    ensureAuditStorage();
+    $query = $_GET['q'] ?? '';
+    $after = $_GET['after'] ?? '';
+    if (!is_string($query) || mb_strlen($query) > 220 || !is_string($after) || mb_strlen($after) > 220) {
+        respond(['error' => 'Filtro de medicamentos inválido.'], 422);
+    }
+
+    $search = strtr(mb_strtolower(trim($query)), ['!' => '!!', '%' => '!%', '_' => '!_']);
+    $stmt = db()->prepare("SELECT medication_key, MIN(medication_name) AS name,
+        SUM(CASE WHEN source='staff' THEN search_count ELSE 0 END) AS staff_count,
+        SUM(CASE WHEN source='patient' THEN search_count ELSE 0 END) AS patient_count,
+        SUM(search_count) AS total_count, MAX(last_searched_at) AS last_searched_at
+        FROM audit_medication_searches
+        WHERE medication_key > ? AND medication_key LIKE ? ESCAPE '!'
+        GROUP BY medication_key ORDER BY medication_key LIMIT 51");
+    $stmt->execute([$after, '%' . $search . '%']);
+    $rows = $stmt->fetchAll();
+    $more = count($rows) > 50;
+    if ($more) array_pop($rows);
+    respond(['data' => ['user' => $user, 'medications' => $rows, 'next' => $more ? end($rows)['medication_key'] : null]]);
 }
 
 function viewAuditedMedicationConsultation(int $id): never {
