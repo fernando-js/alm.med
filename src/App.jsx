@@ -1167,8 +1167,8 @@ function AdminPage({ loginProfile }) {
                   <label>Código de setup<input name="setupCode" type="password" value={authForm.setupCode} onChange={updateAuthField} required /></label>
                 </>
               ) : null}
-              <label>E-mail<input name="email" type="email" value={authForm.email} onChange={updateAuthField} required /></label>
-              <label>Senha<input name="password" type="password" value={authForm.password} onChange={updateAuthField} required minLength={10} /></label>
+              <label>E-mail<input name="email" type="email" autoComplete="username" value={authForm.email} onChange={updateAuthField} required /></label>
+              <label>Senha<input name="password" type="password" autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} value={authForm.password} onChange={updateAuthField} required minLength={mode === 'setup' ? 10 : undefined} /></label>
               {authMessage ? <p className={`form-message form-message--${authStatus}`}>{authMessage}</p> : null}
               <button className="button" type="submit" disabled={authStatus === 'submitting'}>
                 {mode === 'setup' ? 'Criar admin' : 'Entrar'} <ArrowRight size={17} aria-hidden="true" />
