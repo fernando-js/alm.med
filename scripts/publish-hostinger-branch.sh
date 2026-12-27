@@ -41,6 +41,10 @@ cp "$ROOT_DIR/dist/favicon.svg" "$WORKTREE_DIR/favicon.svg"
 cp "$ROOT_DIR/dist/robots.txt" "$WORKTREE_DIR/robots.txt"
 cp "$ROOT_DIR/dist/sitemap.xml" "$WORKTREE_DIR/sitemap.xml"
 cp -R "$ROOT_DIR/dist/assets" "$WORKTREE_DIR/assets"
+for page_dir in "$ROOT_DIR"/dist/agendar "$ROOT_DIR"/dist/consulta-pre-anestesica-*; do
+  [ -d "$page_dir" ] || continue
+  cp -R "$page_dir" "$WORKTREE_DIR/$(basename "$page_dir")"
+done
 
 mkdir -p "$WORKTREE_DIR/api/config/portal"
 mkdir -p "$WORKTREE_DIR/api/data"
